@@ -126,7 +126,8 @@ CREATE TABLE IF NOT EXISTS reimbursement_payees (
     net_payable INTEGER NOT NULL DEFAULT 0 CHECK (net_payable >= 0),
     created_by VARCHAR(64) NOT NULL DEFAULT '',
     created_at VARCHAR(32) NOT NULL DEFAULT '',
-    UNIQUE(form_id, payee_key)
+    UNIQUE(form_id, payee_key),
+    CHECK ((payee_type = 'vendor' AND employee_no = '') OR (payee_type = 'employee' AND vendor_tax_id = ''))
 );
 
 CREATE TABLE IF NOT EXISTS reimbursement_lines (
