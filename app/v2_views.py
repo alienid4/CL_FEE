@@ -140,12 +140,14 @@ def case_overview(case_id: int) -> dict[str, Any]:
              WHERE m.case_id = ? AND COALESCE(se.archived, 0) = 0 ORDER BY sc.expense_month, sc.seq""",
             (c["id"],)).fetchall()
         sets = _settlements(conn, [c["id"]])
-        by_schedule = {s["schedule_id"]: s for s in sets}
+        by_schedule: dict[Any, list[dict[str, Any]]] = {}
+        for s in sets:
+            by_schedule.setdefault(s["schedule_id"], []).append(s)
         forms = conn.execute("SELECT id, form_no, status, total_amount, net_payable, submitted_by, replaces_form_id"
                              " FROM reimbursement_forms WHERE case_id = ? ORDER BY id", (c["id"],)).fetchall()
         periods = []
-        for n, sc in enumerate(schedules, start=1):
-            s = by_schedule.get(sc["id"])
+        rows = [(sc, s) for sc in schedules for s in (by_schedule.get(sc["id"]) or [None])]
+        for n, (sc, s) in enumerate(rows, start=1):
             state, action, form_id = _period_state(s)
             periods.append({"no": n, "schedule_id": sc["id"], "expense_id": sc["expense_id"], "month": sc["expense_month"],
                             "seq": sc["seq"], "planned": int(sc["planned_amount"] or 0),
@@ -199,7 +201,7 @@ def categories() -> list[str]:
 
 def _days_since(day: str) -> int | None:
     try:
-        return (date.today() - date.fromisoformat((day or "")[:10])).days
+        return max((date.today() - date.fromisoformat((day or "")[:10])).days, 0)
     except ValueError:
         return None
 
@@ -257,6 +259,14 @@ def workbench(mine_only: bool = False, actor: str = "") -> dict[str, Any]:
         return {"lanes": lanes, "counts": {k: len(v) for k, v in lanes.items()}}
 
 
+def _add_dept(dept: dict[Any, dict[str, Any]], r: Any) -> None:
+    """同一個單位（主檔 id）不論批次分攤或直接掛部門，都合成一列。"""
+    key = r["u"] if r["u"] is not None else f"name:{r['unit_name']}"
+    name = f"{r['unit_code'] or ''} {r['unit_name'] or ''}".strip() or f"單位 {r['u']}"
+    row = dept.setdefault(key, {"name": name, "amount": 0})
+    row["amount"] += int(r["s"] or 0)
+
+
 @_friendly_db_errors
 def department_summary(year: str = "") -> dict[str, Any]:
     """全部門總覽（部長／處長）：四個金額、各部門本期分攤合計、需要注意的單、各承辦待辦數。只算看得到的案件。"""
@@ -269,27 +279,31 @@ def department_summary(year: str = "") -> dict[str, Any]:
         sets = [s for s in _settlements(conn, ids) if not year or (s["settle_month"] or "").startswith(year)]
         kpi = {"claimed": sum(s["claim_amount"] for s in sets), "sent": sum(s["sent"] for s in sets),
                "in_progress": sum(s["in_progress"] for s in sets), "unallocated": sum(s["free"] for s in sets)}
-        dept: dict[str, int] = {}
+        dept: dict[Any, dict[str, Any]] = {}
         returned = self_checked = 0
         attention: list[dict[str, Any]] = []
         if ids:
             m = _marks(ids)
-            for r in conn.execute(f"SELECT a.unit_master_id AS u, a.unit_name, a.unit_code, SUM(a.amount) AS s"
+            for r in conn.execute(f"SELECT a.unit_master_id AS u, COALESCE(um.canonical_name, a.unit_name) AS unit_name,"
+                                  f" COALESCE(um.canonical_code, a.unit_code) AS unit_code, SUM(a.amount) AS s"
                                   f" FROM reimbursement_line_allocations a JOIN reimbursement_lines l ON l.id = a.line_id"
+                                  f" LEFT JOIN unit_master um ON um.id = a.unit_master_id"
                                   f" JOIN reimbursement_forms f ON f.id = l.form_id WHERE f.case_id IN ({m})"
                                   f" AND f.status IN ('submitted', 'returned', 'sent_to_accounting')"
                                   f"{' AND f.settle_month LIKE ?' if year else ''} GROUP BY a.unit_master_id",
                                   tuple([*ids, *([year + '%'] if year else [])])):
-                key = f"{r['unit_code']} {r['unit_name']}".strip()
-                dept[key] = dept.get(key, 0) + int(r["s"])
-            for r in conn.execute(f"SELECT l.unit_master_id AS u, l.dept_name, SUM(l.amount) AS s FROM reimbursement_lines l"
-                                  f" JOIN reimbursement_forms f ON f.id = l.form_id WHERE f.case_id IN ({m})"
+                _add_dept(dept, r)
+            for r in conn.execute(f"SELECT l.unit_master_id AS u, COALESCE(um.canonical_name, l.dept_name) AS unit_name,"
+                                  f" COALESCE(um.canonical_code, '') AS unit_code, SUM(l.amount) AS s FROM reimbursement_lines l"
+                                  f" JOIN reimbursement_forms f ON f.id = l.form_id"
+                                  f" LEFT JOIN unit_master um ON um.id = l.unit_master_id WHERE f.case_id IN ({m})"
                                   f" AND l.cost_target_type = 'dept' AND f.status IN ('submitted', 'returned', 'sent_to_accounting')"
                                   f"{' AND f.settle_month LIKE ?' if year else ''} GROUP BY l.unit_master_id, l.dept_name",
                                   tuple([*ids, *([year + '%'] if year else [])])):
-                dept[r["dept_name"] or f"單位 {r['u']}"] = dept.get(r["dept_name"] or f"單位 {r['u']}", 0) + int(r["s"])
-            returned = conn.execute(f"SELECT COUNT(*) AS n FROM reimbursement_forms WHERE case_id IN ({m}) AND status = 'returned'",
-                                    tuple(ids)).fetchone()["n"]
+                _add_dept(dept, r)
+            returned = conn.execute(f"SELECT COUNT(*) AS n FROM reimbursement_forms WHERE case_id IN ({m}) AND status = 'returned'"
+                                    f"{' AND settle_month LIKE ?' if year else ''}",
+                                    tuple([*ids, *([year + '%'] if year else [])])).fetchone()["n"]
             # 已請款超過合約總額
             for r in conn.execute(f"SELECT m.case_id, k.contract_code, k.amount, SUM(s.claim_amount) AS claimed"
                                   f" FROM expense_settlements s JOIN expense_masters m ON m.id = s.expense_id"
@@ -299,10 +313,13 @@ def department_summary(year: str = "") -> dict[str, Any]:
                 attention.append({"case_id": r["case_id"], "case": f"{c['case_code']} {c['title']}", "kind": "超過合約",
                                   "detail": f"合約 {r['contract_code']} {int(r['amount']):,}，已請款 {int(r['claimed']):,}", "days": None})
         wb = workbench()
+        if year:
+            wb["lanes"] = {k: [r for r in v if (r.get("since") or "").startswith(year)] for k, v in wb["lanes"].items()}
+        others: list[dict[str, Any]] = []
         for lane, label in (("W3", "退回或草稿"), ("W4", "交件包卡住"), ("W1", "還沒分攤")):
             for row in wb["lanes"][lane]:
                 if (row.get("days") or 0) >= 3 or row.get("tag") == "退回":
-                    attention.append({"case_id": row["case_id"], "case": row["case"], "kind": label,
+                    others.append({"case_id": row["case_id"], "case": row["case"], "kind": label,
                                       "detail": f"{row['ref']}：{row['why']}", "days": row.get("days"),
                                       "form_id": row.get("form_id")})
         self_checked = sum(1 for r in wb["lanes"]["W4"] + wb["lanes"]["W5"] if r.get("self_checked"))
@@ -310,8 +327,10 @@ def department_summary(year: str = "") -> dict[str, Any]:
         for rows in wb["lanes"].values():
             for r in rows:
                 load[r["handler"] or "（未指定）"] = load.get(r["handler"] or "（未指定）", 0) + 1
-        attention.sort(key=lambda a: -(a["days"] or 0))
-        return {"kpi": kpi, "cases": len(ids), "returned": returned, "self_checked": self_checked,
-                "departments": sorted(({"name": k, "amount": v} for k, v in dept.items()), key=lambda d: -d["amount"]),
-                "attention": attention[:20], "handlers": sorted(({"handler": k, "count": v} for k, v in load.items()),
+        others.sort(key=lambda a: -(a["days"] or 0))
+        attention = attention + others[:20]                 # 超過合約永遠在最前面、不會被截掉
+        n_cases = len({s["case_id"] for s in sets}) if year else len(ids)
+        return {"kpi": kpi, "cases": n_cases, "returned": returned, "self_checked": self_checked,
+                "departments": sorted(dept.values(), key=lambda d: -d["amount"]),
+                "attention": attention, "handlers": sorted(({"handler": k, "count": v} for k, v in load.items()),
                                                                key=lambda d: -d["count"])}

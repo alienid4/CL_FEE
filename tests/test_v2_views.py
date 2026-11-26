@@ -155,3 +155,38 @@ def test_department_summary(tmp_path, monkeypatch):
     a = _client(tmp_path, monkeypatch, login="admin")
     assert a.get("/api/v2/summary").status_code == 403
     a.__exit__(None, None, None)
+
+
+def test_summary_merges_same_unit_and_year_filters_everything(tmp_path, monkeypatch):
+    c, d = _loaded(tmp_path, monkeypatch)
+    units = c.get("/api/v2/units").json()["data"]
+    V = {"payee_type": "vendor", "payee_key": "12345678", "payee": "甲", "vendor_tax_id": "12345678"}
+    u = next(x for x in units if x["code"].startswith("DEMO-") and "乙" in x["name"])
+    sets = c.get(f"/api/v2/cases/{d['case_id']}/settlements").json()["data"]
+    sid = next(s["id"] for s in sets if s["free"] > 0)
+    f = c.post("/api/v2/forms", json={"case_id": d["case_id"], "lines": [{"settlement_id": sid, "amount": 5000,
+               "cost_target_type": "dept", "unit_master_id": u["id"], **V}], "payees": []}).json()["data"]
+    c.post(f"/api/v2/forms/{f['id']}/submit")
+    s = c.get("/api/v2/summary").json()["data"]
+    names = [x["name"] for x in s["departments"]]
+    assert len(names) == len(set(names))                       # 同一單位不會拆兩列
+    assert sum(x["amount"] for x in s["departments"]) == 45000
+    old = c.get("/api/v2/summary?year=1999").json()["data"]
+    assert old["returned"] == 0 and old["attention"] == [] and old["handlers"] == [] and old["cases"] == 0
+    c.__exit__(None, None, None)
+
+
+def test_two_invoices_same_period_both_listed(tmp_path, monkeypatch):
+    c, d = _loaded(tmp_path, monkeypatch)
+    o = c.get(f"/api/v2/cases/{d['case_id']}/overview").json()["data"]
+    assert sum(p["claim"] or 0 for p in o["periods"]) == o["kpi"]["claimed"]
+    from app import store
+    with store.connect() as conn:
+        s = conn.execute("SELECT * FROM expense_settlements WHERE invoice_no = 'DEMO-INV-1201'").fetchone()
+        conn.execute("INSERT INTO expense_settlements (expense_id, section_id, schedule_id, claim_amount, invoice_no, settle_month)"
+                     " VALUES (?, ?, ?, 5000, 'DEMO-INV-1202', ?)", (s["expense_id"], s["section_id"], s["schedule_id"], s["settle_month"]))
+        conn.commit()
+    o = c.get(f"/api/v2/cases/{d['case_id']}/overview").json()["data"]
+    assert sum(p["claim"] or 0 for p in o["periods"]) == o["kpi"]["claimed"] == 65000
+    assert all((x["days"] or 0) >= 0 for lane in c.get("/api/v2/workbench").json()["data"]["lanes"].values() for x in lane)
+    c.__exit__(None, None, None)

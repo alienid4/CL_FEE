@@ -285,7 +285,8 @@
          return `<div class="v2-msg info" role="status">人數合計 ${sum}</div>`; })()}`;
     const lines = draft ? numbered(draft.lines.map((l) => ({ ...l, finalN: l.final_amount, rawN: Number(l.raw_amount) })), "A") : [];
     const result = draft ? `<section class="v2-card"><div class="v2-head"><h2>③ 分攤結果　${esc(draft.batch_no)}（草稿${draft.replaces_batch_id ? "・候選版本" : ""}）　<span style="font-size:14px;color:var(--v2-ok-dark)">合計 ${money(draft.original_amount)} ✓ 等於原額</span></h2>
-      <div class="v2-row"><button type="button" class="v2-btn" data-act="batch-void" data-id="${esc(draft.id)}">作廢草稿…</button><button type="button" class="v2-btn primary" data-act="batch-lock" data-id="${esc(draft.id)}">確認並鎖定 → 接著開申請單</button></div></div>
+      <div class="v2-row"><button type="button" class="v2-btn" data-act="batch-void" data-id="${esc(draft.id)}">作廢草稿…</button><button type="button" class="v2-btn primary" data-act="batch-lock" data-id="${esc(draft.id)}" ${a.dirty ? "disabled" : ""}>確認並鎖定 → 接著開申請單</button></div></div>
+      ${a.dirty ? '<div class="v2-msg warn" role="status">上面改過了，下面還是舊的結果：請先按「重新計算並存草稿」再鎖定。</div>' : ""}
       ${linesTable("alloc-result", lines, draft.original_amount)}</section>` : "";
     return `<div class="v2-split"><section class="v2-card"><h2>① 這次分攤哪些請款、各分多少</h2>${claimRows}<div>分攤原額：<b style="font-size:18px">${money(total)}</b></div></section>
       <section class="v2-card"><h2>② 分攤方式</h2><div class="v2-row" role="radiogroup" aria-label="分攤方式">
@@ -357,7 +358,7 @@
     const mgr = reviewer() && canEdit();
     if (canEdit() && (["submitted", "returned"].includes(f.status) || (f.status === "sent_to_accounting" && mgr))) b.push(`<button type="button" class="v2-btn" data-act="form-replace" data-id="${esc(f.id)}">開更正單…</button>`);
     if (canEdit() && f.status !== "void" && (f.status !== "sent_to_accounting" || mgr)) b.push(`<button type="button" class="v2-btn" data-act="form-void" data-id="${esc(f.id)}">作廢…</button>`);
-    if (["submitted", "sent_to_accounting"].includes(f.status)) b.push(`<a class="v2-btn" style="display:inline-flex;align-items:center;text-decoration:none" href="/api/v2/forms/${esc(f.id)}/export.xlsx">匯出原格式 Excel（申請單＋分攤表）</a>`);
+    if (["submitted", "sent_to_accounting"].includes(f.status)) b.push(`<button type="button" class="v2-btn" data-act="export" data-id="${esc(f.id)}">匯出原格式 Excel（申請單＋分攤表）</button>`);
     return b.join("");
   }
 
@@ -424,7 +425,7 @@
       <td><input type="text" aria-label="L${i + 1} ${l.payee_type === "employee" ? "員工編號" : "統編"}" data-act="fl" data-i="${i}" data-f="${l.payee_type === "employee" ? "employee_no" : "vendor_tax_id"}" value="${esc(l.payee_type === "employee" ? (l.employee_no || "") : (l.vendor_tax_id || ""))}" placeholder="${l.payee_type === "employee" ? "員工編號" : "統編 8 碼"}" style="width:110px"></td>
       <td>${link("fl-del", `data-i="${i}" aria-label="刪除 L${i + 1}"`, "刪")}</td></tr>`).join("");
     const keys = payeeKeys(d);
-    const payRows = keys.map((k, i) => { const p = d.payees.find((x) => x.payee_key === k) || {}; return `<tr><td class="no">P${i + 1}</td><td>${esc(k)}</td>
+    const payRows = keys.map((k, i) => { const p = d.payees.find((x) => x.payee_key === k) || {}; return `<tr><td class="no">P${i + 1}</td><td>${esc(payeeName(d, k))}（${esc(k)}）</td>
       ${[["tax_withheld", "代扣稅款"], ["nhi_withheld", "補充保費"], ["advance_offset", "暫借款"]].map(([fld, lab]) => `<td class="num"><input type="text" inputmode="numeric" class="amt" aria-label="${esc(k)} ${lab}" data-act="fp" data-key="${esc(k)}" data-f="${fld}" value="${esc(p[fld] ?? "0")}"></td>`).join("")}</tr>`; }).join("");
     const h = d.header;
     const isNew = !d.id;
@@ -442,6 +443,7 @@
       <div class="v2-tablebox"><table><caption class="v2-sr">申請明細編輯</caption><thead><tr><th scope="col">項次</th><th scope="col">項目</th><th scope="col">引用請款（剩餘）</th><th scope="col">費用歸屬（二選一）</th><th scope="col" class="num">金額</th><th scope="col">受款人</th><th scope="col">統編／員編</th><th scope="col"><span class="v2-sr">刪除</span></th></tr></thead>
       <tbody>${lineRows || `<tr><td colspan="8" class="v2-note">還沒有明細，按「＋ 加一列」。</td></tr>`}</tbody></table></div></section>
       ${d.lines.length ? `<div class="v2-msg info" role="note">送出後交件包要附：申請單、${[...new Set(d.lines.map((l) => { const st = sets.find((x) => x.id === Number(l.settlement_id)); return st ? `發票 ${st.invoice_no || "請款 " + st.id}` : ""; }).filter(Boolean))].join("、")}${d.lines.some((l) => l.cost_target_type === "batch" && l.allocation_batch_id) ? "、分攤表" : ""}${V2.ov.contracts.length ? "、合約" : ""}。</div>` : ""}
+      <div class="v2-msg info" role="status" id="v2-live-total">${liveTotals(d)}</div>
       <section class="v2-card"><h2>每位受款人的扣款（實付不能小於 0）</h2><div class="v2-tablebox"><table><caption class="v2-sr">受款人扣款編輯</caption><thead><tr><th scope="col">項次</th><th scope="col">受款人</th><th scope="col" class="num">代扣稅款</th><th scope="col" class="num">補充保費</th><th scope="col" class="num">暫借款</th></tr></thead>
       <tbody>${payRows || `<tr><td colspan="5" class="v2-note">明細填了統編或員編後，這裡會出現受款人。</td></tr>`}</tbody></table></div></section>`;
   }
@@ -453,6 +455,29 @@
     try { dept = localStorage.getItem("v2.applyDept") || ""; } catch (_e) { dept = ""; }
     return { payment_method: "transfer", apply_date: `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`,
       settle_month: `${t.getFullYear()}-${pad(t.getMonth() + 1)}`, applicant: (V2.me && V2.me.display_name) || "", apply_dept: dept };
+  }
+
+  function autoItem(st) {
+    const e = V2.ov && V2.ov.expenses.find((x) => x.id === st.expense_id);
+    return `${(e && e.expense_name) || "費用"} ${st.settle_month || ""}`.trim();
+  }
+
+  // C02 編輯時即時試算 F10 與每位受款人實付
+  function liveTotals(d) {
+    const num = (v) => Number(String(v ?? "").replace(/,/g, "")) || 0;
+    const f10 = d.lines.reduce((x, l) => x + num(l.amount), 0);
+    const per = payeeKeys(d).map((k) => {
+      const gross = d.lines.filter((l) => ((l.payee_type === "employee" ? l.employee_no : l.vendor_tax_id) || "").trim() === k).reduce((x, l) => x + num(l.amount), 0);
+      const p = d.payees.find((x) => x.payee_key === k) || {};
+      const net = gross - num(p.tax_withheld) - num(p.nhi_withheld) - num(p.advance_offset);
+      return `${esc(payeeName(d, k))}：請款 ${money(gross)}，實付 <b style="color:${net < 0 ? "var(--v2-err)" : "inherit"}">${money(net)}</b>${net < 0 ? "（不能小於 0）" : ""}`;
+    });
+    return `F10 合計 <b>${money(f10)}</b>${per.length ? "　｜　" + per.join("　｜　") : ""}`;
+  }
+
+  function payeeName(d, k) {
+    const l = d.lines.find((x) => ((x.payee_type === "employee" ? x.employee_no : x.vendor_tax_id) || "").trim() === k);
+    return (l && l.payee) || k;
   }
 
   function payeeKeys(d) { return [...new Set(d.lines.map((l) => ((l.payee_type === "employee" ? l.employee_no : l.vendor_tax_id) || "").trim()).filter(Boolean))]; }
@@ -516,7 +541,7 @@
     const bulk = live && canEdit() ? `<button type="button" class="v2-btn" data-act="dl-all" data-f="received">必附全部標成收到</button>${reviewer() ? `<button type="button" class="v2-btn" data-act="dl-all" data-f="verified">收到的全部標成核對過</button>` : ""}` : "";
     return `${pick}${head}<section class="v2-card"><div class="v2-head"><h2>文件清單（必附的由系統依申請單自動列出）</h2><div class="v2-row">${bulk}${live && canEdit() ? `<button type="button" class="v2-btn dashed" data-act="dl-add" data-id="${esc(cur.id)}">＋ 加選填文件</button>` : ""}</div></div>
       ${table("dl-items", cols, rows, "", "交件文件")}<p class="v2-note">已核對的項目，「收到」會鎖住（要先由主管或助理取消核對）。申請單改過，「申請單」那一項會自動變回待核對；不再需要的項目標「不需要」、不擋交會計。</p></section>
-      <section class="v2-card"><div class="v2-head"><h2>要交給會計的檔案</h2><a class="v2-btn" style="display:inline-flex;align-items:center;text-decoration:none" href="/api/v2/forms/${esc(cur.id)}/export.xlsx">匯出原格式 Excel（申請單＋分攤表）</a></div><p class="v2-note">版面與公式跟原本的 Excel 一樣，打開會自己算。</p></section>`;
+      <section class="v2-card"><div class="v2-head"><h2>要交給會計的檔案</h2>${["submitted", "sent_to_accounting"].includes(cur.status) ? `<button type="button" class="v2-btn" data-act="export" data-id="${esc(cur.id)}">匯出原格式 Excel（申請單＋分攤表）</button>` : `<span class="v2-note">退回的單要重新送出後才能匯出</span>`}</div><p class="v2-note">版面與公式跟原本的 Excel 一樣，打開會自己算。</p></section>`;
   }
 
   async function attachDrawer(itemId) {
@@ -580,7 +605,7 @@
     const qText = (V2.wb.q || "").trim();
     const rows = rowsAll.filter((r) => (!V2.wb.handler || r.handler === V2.wb.handler)
       && (!qText || `${r.case} ${r.ref} ${r.why}`.includes(qText)));
-    const summary = reviewer() ? await summaryHtml() : "";
+    const summary = reviewer() || (V2.me && V2.me.read_only) ? await summaryHtml() : "";
     const readOnly = V2.me && V2.me.read_only;
     const reviewerLane = ["W1", "W2", "W5"].includes(V2.wb.lane);
     const waitOnly = readOnly || (!reviewer() && reviewerLane);
@@ -646,18 +671,36 @@
     if (act === "v1-expenses") { closeDrawer(); return document.querySelector('a.module-card[href="#purchases"]')?.click(); }
     if (act === "kpi") return kpiDrawer(el.dataset.key);
     if (act === "sum-kpi") return sumKpiDrawer(el.dataset.key);
+    if (act === "export") {
+      if (V2.busy) return;
+      V2.busy = true; el.disabled = true; const label = el.textContent; el.textContent = "匯出中…";
+      try {
+        const r = await fetch(`/api/v2/forms/${id}/export.xlsx`, { credentials: "same-origin" });
+        if (!r.ok) { let m = `匯出失敗（${r.status}）`; try { const j = await r.json(); m = j.detail || j.message || m; } catch (_e) { /* 不是 JSON */ } say("err", typeof m === "string" ? m : JSON.stringify(m)); return renderFee(); }
+        const cd = r.headers.get("content-disposition") || "";
+        const mt = cd.match(/filename\*=UTF-8''([^;]+)/) || cd.match(/filename="([^"]+)"/);
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(await r.blob()); a.download = mt ? decodeURIComponent(mt[1]) : `form-${id}.xlsx`;
+        document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      } finally { V2.busy = false; el.disabled = false; el.textContent = label; }
+      return;
+    }
     if (act === "dl-all") {
       const field = el.dataset.f;                 // received／verified
+      if (field === "verified" && !window.confirm("確定把「已收到」的必附文件全部標成核對過？請確認每份都真的看過。")) return;
       const pkg = await run(() => get(`/api/v2/forms/${V2.deliveryFormId}/package`));
       if (!pkg || V2.busy) return;
       V2.busy = true;
+      let failed = false, n = 0;
       try {
         for (const it of pkg.items.filter((i) => i.required && !i.obsolete && !i[field] && (field === "received" || i.received))) {
-          if (!(await run(() => send(`/api/v2/delivery-items/${it.id}/${field}`, "POST", { value: true })))) break;
+          if (!(await run(() => send(`/api/v2/delivery-items/${it.id}/${field}`, "POST", { value: true })))) { failed = true; break; }
+          n += 1;
         }
       } finally { V2.busy = false; }
-      say("ok", field === "received" ? "必附文件都標成收到了" : "收到的必附文件都標成核對過了");
-      return renderFee();
+      await renderFee();
+      if (!failed) say("ok", `${n} 份必附文件${field === "received" ? "標成收到了" : "標成核對過了"}`);
+      return;
     }
     if (act === "alloc-reuse") {
       const all = (await run(() => get(`/api/v2/batches?case_id=${V2.caseId}&status=locked`))) || [];
@@ -667,7 +710,7 @@
         V2.alloc.basis = last.basis_type; V2.alloc.category = last.basis_category; V2.alloc.rule = last.rounding_rule;
         V2.alloc.designated = last.designated_unit_id; V2.alloc.version = last.basis_version;
         V2.alloc.units = last.basis_type === "category" ? [] : last.lines.map((l) => ({ unit_master_id: l.unit_master_id, basis_value: l.basis_value }));
-        say("ok", `已沿用 ${last.batch_no} 的分攤方式與各部門基準`);
+        say("ok", `已沿用 ${last.batch_no} 的分攤方式與各部門基準`); V2.alloc.dirty = true;
       }
       return renderFee();
     }
@@ -678,6 +721,7 @@
     // 分攤
     if (act === "pick-batch") { V2.batchId = id; V2.alloc = null; return renderFee(); }
     if (act === "new-batch") { V2.batchId = null; V2.alloc = null; return renderFee(); }
+    if (["unit-add", "unit-del"].includes(act) && V2.alloc) V2.alloc.dirty = true;
     if (act === "unit-add") { const v = Number(document.getElementById("v2-unit-add").value); if (v && !V2.alloc.units.some((u) => Number(u.unit_master_id) === v)) V2.alloc.units.push({ unit_master_id: v, basis_value: "" }); return renderFee(); }
     if (act === "unit-del") { V2.alloc.units = V2.alloc.units.filter((u) => Number(u.unit_master_id) !== id); return renderFee(); }
     if (act === "alloc-save") {
@@ -691,8 +735,19 @@
     }
     if (act === "batch-lock") {
       const b = await run(() => send(`/api/v2/batches/${id}/lock`, "POST"), "已鎖定，接著開申請單");
-      if (b) { V2.tab = "form"; V2.formId = null; V2.formDraft = { id: null, header: newHeader(), payees: [],
-        lines: b.items.map((i) => ({ settlement_id: i.settlement_id, amount: String(i.covered_amount), cost_target_type: "batch", allocation_batch_id: b.id, payee_type: "vendor" })) }; }
+      if (b) {
+        V2.cache.clear && V2.cache.clear();
+        const sets = (await run(() => get(`/api/v2/cases/${V2.caseId}/settlements`))) || [];
+        V2.tab = "form"; V2.formId = null;
+        V2.formDraft = { id: null, header: newHeader(), payees: [],
+          lines: b.items.slice(0, 5).map((i) => {
+            const st = sets.find((x) => x.id === i.settlement_id) || {};
+            const auto = { payee: st.vendor_name || "", vendor_tax_id: st.vendor_tax_id || "", item_name: st.id ? autoItem(st) : "" };
+            return { settlement_id: i.settlement_id, amount: String(i.covered_amount), cost_target_type: "batch", allocation_batch_id: b.id,
+              payee_type: "vendor", ...auto, _auto: { ...auto } };
+          }) };
+        if (b.items.length > 5) { await renderFee(); return say("warn", `這個批次涵蓋 ${b.items.length} 筆請款，一張申請單最多 5 列：先帶入前 5 筆，其餘請另開一張。`); }
+      }
       return renderFee();
     }
     if (act === "batch-void") { const r = ask("作廢原因（必填）"); if (!r) return renderFee(); const ok = await run(() => send(`/api/v2/batches/${id}/void`, "POST", { reason: r }), "已作廢"); if (ok) { V2.batchId = null; V2.alloc = null; } return renderFee(); }
@@ -720,6 +775,11 @@
     }
     if (act === "form-submit") {
       if (V2.formDraft) {
+        const d = V2.formDraft, h = d.header || {};
+        const miss = [["applicant", "申請人"], ["apply_dept", "申請部門"], ["apply_date", "申請日期"], ["settle_month", "核銷月份"], ["payment_method", "付款方式"]]
+          .filter(([k]) => !String(h[k] || "").trim()).map(([, lab]) => lab);
+        d.lines.forEach((l, i) => { if (!String(l.item_name || "").trim()) miss.push(`L${i + 1} 項目`); if (!String(l.payee || "").trim()) miss.push(`L${i + 1} 受款人`); });
+        if (miss.length) { say("err", `送出前還沒填：${miss.join("、")}`); return renderFee(); }
         let p;
         try { p = formPayload(); } catch (err) { say("err", err.message); return renderFee(); }
         if (!(await run(() => send(`/api/v2/forms/${id}`, "PUT", p)))) return renderFee();
@@ -754,10 +814,34 @@
   }
   document.addEventListener("click", onClick);
 
+  document.addEventListener("input", (e) => {
+    const el = e.target.closest("[data-act]");
+    if (!el || !el.closest(".v2")) return;
+    const act = el.dataset.act;
+    if (act === "unit-val" && V2.alloc) {
+      const u = V2.alloc.units.find((x) => Number(x.unit_master_id) === Number(el.dataset.id));
+      if (u) u.basis_value = el.value;
+      V2.alloc.dirty = true;
+      const box = el.closest(".v2-card") && el.closest(".v2-card").querySelector(".v2-msg[role=status]");
+      const sum = V2.alloc.units.reduce((x, v) => x + (Number(String(v.basis_value).replace(/,/g, "")) || 0), 0);
+      if (box && V2.alloc.basis === "ratio") { const ok = Math.abs(sum - 100) <= 0.01; box.className = `v2-msg ${ok ? "ok" : "warn"}`; box.textContent = `比例合計 ${sum.toFixed(4).replace(/\.?0+$/, "")}%${ok ? " ✓" : `，還差 ${(100 - sum).toFixed(2).replace(/\.?0+$/, "")}%`}`; }
+      else if (box) box.textContent = `人數合計 ${sum}`;
+      return;
+    }
+    if ((act === "fl" && el.dataset.f === "amount") || act === "fp") {
+      const d = V2.formDraft; if (!d) return;
+      if (act === "fl") d.lines[Number(el.dataset.i)].amount = el.value;
+      else { const k = el.dataset.key; let p = d.payees.find((x) => x.payee_key === k); if (!p) { p = { payee_key: k }; d.payees.push(p); } p[el.dataset.f] = el.value; }
+      const box = document.getElementById("v2-live-total");
+      if (box) box.innerHTML = liveTotals(d);
+    }
+  });
+
   document.addEventListener("change", async (e) => {
     const el = e.target.closest("[data-act]");
     if (!el || !el.closest(".v2")) return;
     const act = el.dataset.act, id = Number(el.dataset.id) || null;
+    if (["claim-pick", "claim-cover", "alloc-basis", "alloc-field", "unit-val"].includes(act) && V2.alloc) V2.alloc.dirty = true;
     if (act === "claim-pick") { if (el.checked) V2.alloc.items[id] = String(el.dataset.free || ""); else delete V2.alloc.items[id]; return renderFee(); }
     if (act === "claim-cover") { V2.alloc.items[id] = el.value; return renderFee(); }
     if (act === "alloc-basis") { V2.alloc.basis = el.value; return renderFee(); }
@@ -777,10 +861,13 @@
         const sets = V2.cache.get(`/api/v2/cases/${V2.caseId}/settlements`) || [];
         const st = sets.find((x) => x.id === Number(el.value));
         if (st) {
-          if (!l.payee) l.payee = st.vendor_name || "";
-          if (!l.vendor_tax_id && (l.payee_type || "vendor") === "vendor") l.vendor_tax_id = st.vendor_tax_id || "";
-          if (!l.item_name) l.item_name = `${(V2.ov && V2.ov.expenses[0] && V2.ov.expenses[0].expense_name) || "費用"} ${st.settle_month || ""}`.trim();
-          if (!l.amount) l.amount = String(st.remaining > 0 ? st.remaining : "");
+          const auto = l._auto || {};
+          const fill = (f, v) => { if (!l[f] || l[f] === auto[f]) { l[f] = v; auto[f] = v; } };
+          fill("payee", st.vendor_name || "");
+          if ((l.payee_type || "vendor") === "vendor") fill("vendor_tax_id", st.vendor_tax_id || "");
+          fill("item_name", autoItem(st));
+          fill("amount", st.remaining > 0 ? String(st.remaining) : "");
+          l._auto = auto;
           if (st.batches.length === 1 && (l.cost_target_type || "batch") === "batch") l.allocation_batch_id = st.batches[0].id;
         }
       }
