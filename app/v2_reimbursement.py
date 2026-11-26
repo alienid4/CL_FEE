@@ -344,9 +344,13 @@ def _check_line_refs(conn, case_id: int, lines: list[dict[str, Any]]) -> None:
             if _one(conn, "SELECT 1 FROM allocation_batch_items WHERE batch_id = ? AND settlement_id = ?",
                     (ln["allocation_batch_id"], sid)) is None:
                 raise ReimbursementError(f"第 {n} 列的分攤批次 {b['batch_no']} 沒有涵蓋請款 {s['invoice_no'] or sid}")
-        elif _one(conn, "SELECT 1 FROM unit_master WHERE id = ? AND status = 'active'",
-                  (ln["unit_master_id"],)) is None:
-            raise ReimbursementError(f"第 {n} 列的部門不在單位主檔裡（或已停用）")
+        else:
+            um = _one(conn, "SELECT canonical_name FROM unit_master WHERE id = ? AND status = 'active'",
+                      (ln["unit_master_id"],))
+            if um is None:
+                raise ReimbursementError(f"第 {n} 列的部門不在單位主檔裡（或已停用）")
+            if not str(ln.get("dept_name") or "").strip():
+                ln["dept_name"] = um["canonical_name"]      # 沒填部門名稱：用當下單位主檔名稱定格
 
 
 def _check_quota(conn, form_id: int, lines: list[dict[str, Any]]) -> None:
@@ -419,9 +423,9 @@ def _lock_in(conn, form_id: int, actor: str) -> None:
             raise ReimbursementError(f"第 {ln['seq']} 列分攤失敗：{e}") from None
         for uid, amt in part.items():
             conn.execute("INSERT INTO reimbursement_line_allocations (line_id, unit_master_id, unit_code,"
-                         " unit_name, amount, created_by, created_at) SELECT ?, unit_master_id, unit_code,"
-                         " unit_name, ?, ?, ? FROM allocation_lines WHERE batch_id = ? AND unit_master_id = ?",
-                         (ln["id"], amt, actor, ts, bid, uid))
+                         " unit_name, amount, prior_used, created_by, created_at) SELECT ?, unit_master_id, unit_code,"
+                         " unit_name, ?, ?, ?, ? FROM allocation_lines WHERE batch_id = ? AND unit_master_id = ?",
+                         (ln["id"], amt, used.get(uid, 0), actor, ts, bid, uid))
             used[uid] = used.get(uid, 0) + amt
 
 

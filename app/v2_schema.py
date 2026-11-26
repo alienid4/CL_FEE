@@ -168,6 +168,7 @@ CREATE TABLE IF NOT EXISTS reimbursement_line_allocations (
     unit_code VARCHAR(32) NOT NULL DEFAULT '',
     unit_name VARCHAR(128) NOT NULL DEFAULT '',
     amount INTEGER NOT NULL CHECK (amount >= 0),
+    prior_used INTEGER NOT NULL DEFAULT 0,             -- 送出當下，這個部門在同一批次已被其他單（含本單前面列）用掉多少（定格）
     created_by VARCHAR(64) NOT NULL DEFAULT '',
     created_at VARCHAR(32) NOT NULL DEFAULT '',
     UNIQUE(line_id, unit_master_id)
@@ -238,8 +239,8 @@ V2_STATUS_VALUES: dict[str, dict[str, set[str]]] = {
     },
     "reimbursement_forms": {
         "status": {"draft", "submitted", "returned", "sent_to_accounting", "void"},
-        # 暫定選項（原表付款方式的實際選項待助理確認；空＝未填）
-        "payment_method": {"", "transfer", "check", "other"},
+        # 照原申請單 E16：匯款／開立支票／銀行扣帳（空＝未填）
+        "payment_method": {"", "transfer", "check", "debit"},
     },
     "reimbursement_lines": {
         "cost_target_type": {"batch", "dept"},
@@ -265,5 +266,8 @@ def create_v2_tables(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE delivery_items ADD COLUMN source_key VARCHAR(64) NOT NULL DEFAULT ''")
     if "obsolete" not in cols:
         conn.execute("ALTER TABLE delivery_items ADD COLUMN obsolete INTEGER NOT NULL DEFAULT 0")
+    ra = {r[1] if not isinstance(r, dict) else r["name"] for r in conn.execute("PRAGMA table_info(reimbursement_line_allocations)")}
+    if "prior_used" not in ra:
+        conn.execute("ALTER TABLE reimbursement_line_allocations ADD COLUMN prior_used INTEGER NOT NULL DEFAULT 0")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_delivery_source ON delivery_items(form_id, source_key)"
                  " WHERE source_key <> ''")

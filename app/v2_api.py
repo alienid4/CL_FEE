@@ -12,12 +12,15 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from urllib.parse import quote
+
+from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel, Field, StrictInt
 
 from app import store
 from app import v2_batches as bt
 from app import v2_delivery as dl
+from app import v2_export as ex
 from app import v2_reimbursement as rm
 
 REVIEWER_ROLES = ("manager_assistant", "group_leader", "department_head")   # 比照 V1，不含 admin
@@ -326,6 +329,21 @@ def register_v2_routes(app: FastAPI) -> None:
         _no_admin()
         _check_path_id(item_id)
         return _call(dl.remove_item, item_id, _actor())
+
+    @app.get("/api/v2/forms/{form_id}/export.xlsx")
+    def v2_export(form_id: int) -> Response:
+        _check_path_id(form_id)
+        _no_admin()
+        try:
+            data, info = ex.build_workbook(form_id)
+        except rm.ReimbursementError as exc:
+            raise _http(exc) from None
+        ascii_name = f"{info['form_no']}.xlsx"                       # 舊下載器看這個
+        utf8_name = quote(f"{info['form_no']}_核銷申請單.xlsx", safe="")
+        return Response(content=data,
+                        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition":
+                                 f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{utf8_name}"})
 
     @app.get("/api/v2/settlements/{settlement_id}/remaining")
     def v2_settlement_remaining(settlement_id: int) -> dict[str, Any]:
