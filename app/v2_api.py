@@ -21,6 +21,7 @@ from app import store
 from app import v2_batches as bt
 from app import v2_delivery as dl
 from app import v2_export as ex
+from app import v2_seed as sd
 from app import v2_reimbursement as rm
 
 REVIEWER_ROLES = ("manager_assistant", "group_leader", "department_head")   # 比照 V1，不含 admin
@@ -344,6 +345,21 @@ def register_v2_routes(app: FastAPI) -> None:
                         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Content-Disposition":
                                  f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{utf8_name}"})
+
+    # ── V2 示範資料（掛 dev-console：承辦被前綴擋、CIO 唯讀擋） ──
+    @app.get("/api/dev-console/v2-demo/status")
+    def v2_demo_status() -> dict[str, Any]:
+        return _ok({"loaded": sd.v2_demo_exists()})
+
+    @app.post("/api/dev-console/v2-demo/load")
+    def v2_demo_load() -> dict[str, Any]:
+        _no_admin()
+        return _call(sd.load_v2_demo)
+
+    @app.post("/api/dev-console/v2-demo/clear")
+    def v2_demo_clear() -> dict[str, Any]:
+        _no_admin()
+        return _call(sd.clear_v2_demo)
 
     @app.get("/api/v2/settlements/{settlement_id}/remaining")
     def v2_settlement_remaining(settlement_id: int) -> dict[str, Any]:

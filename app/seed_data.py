@@ -128,6 +128,9 @@ _MIGRATION_CONTRACT = {
 def clear_demo_data() -> dict[str, int]:
     """只刪帶 DEMO- 標記的列，依外鍵順序，回傳各表刪除筆數。"""
     removed: dict[str, int] = {}
+    # V2 試用版的示範資料掛在 DEMO 案件下：先清，避免 V1 刪掉案件後留下孤兒資料
+    from app.v2_seed import clear_v2_demo
+    removed["v2_rows"] = sum(clear_v2_demo().values())
     with store.connect() as conn:
         cur = conn.execute("DELETE FROM documents WHERE file_name LIKE ?", (DEMO_PREFIX + "%",))
         removed["documents"] = cur.rowcount
