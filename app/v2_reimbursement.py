@@ -37,7 +37,14 @@ MONTH_RE = re.compile(r"^\d{4}-\d{2}$")
 
 
 class ReimbursementError(ValueError):
-    """申請單規則不合法；訊息給助理看。"""
+    """申請單規則不合法；訊息給助理看。http_status 給 API 層對應狀態碼（預設 422）。"""
+
+    def __init__(self, message: str = "", http_status: int = 422):
+        super().__init__(message)
+        self.http_status = http_status
+
+
+MAX_DB_ID = 2 ** 63 - 1
 
 
 def _friendly_db_errors(fn):
@@ -48,8 +55,10 @@ def _friendly_db_errors(fn):
             return fn(*a, **kw)
         except sqlite3.OperationalError as e:
             if "locked" in str(e) or "busy" in str(e):
-                raise ReimbursementError("系統正在處理別人的送出，請稍候再按一次") from None
+                raise ReimbursementError("系統正在處理別人的送出，請稍候再按一次", http_status=409) from None
             raise
+        except OverflowError:
+            raise ReimbursementError("編號或金額超出範圍") from None
         except sqlite3.IntegrityError as e:
             raise ReimbursementError(f"資料不符合規則，沒有存檔（{e}）") from None
     return wrapper
@@ -94,7 +103,7 @@ def _id(value: Any, label: str) -> int:
         v = int(str(value).strip())
     except ValueError:
         raise ReimbursementError(f"{label}格式不對：{value!r}") from None
-    if v <= 0:
+    if v <= 0 or v > MAX_DB_ID:
         raise ReimbursementError(f"{label}格式不對：{value!r}")
     return v
 
@@ -201,14 +210,14 @@ def _one(conn, sql: str, args: tuple = ()) -> dict[str, Any] | None:
 def _check_scope(conn, case_id: int) -> None:
     scope = store._owner_scope.get()
     if scope and not store._row_in_scope(conn, "cases", case_id, scope):
-        raise ReimbursementError("你看不到這個案件，不能操作")
+        raise ReimbursementError("你看不到這個案件，不能操作", http_status=403)
 
 
-def _settlement(conn, sid: int) -> dict[str, Any]:
+def _settlement(conn, sid: int, not_found_status: int = 422) -> dict[str, Any]:
     row = _one(conn, "SELECT s.*, m.case_id AS case_id FROM expense_settlements s"
                      " LEFT JOIN expense_masters m ON m.id = s.expense_id WHERE s.id = ?", (sid,))
     if row is None:
-        raise ReimbursementError(f"找不到請款 {sid}")
+        raise ReimbursementError(f"找不到請款 {sid}", http_status=not_found_status)
     claim = Decimal(str(row["claim_amount"] or 0))
     if claim != claim.to_integral_value() or claim <= 0:
         raise ReimbursementError(f"請款 {row['invoice_no'] or sid} 的金額 {claim} 不是正的整數元，請先更正請款資料")
@@ -246,10 +255,10 @@ def _batch_used_by_unit(conn, bid: int, exclude_form: int | None = None) -> dict
     return {r["u"]: int(r["s"]) for r in conn.execute(sql, tuple(args))}
 
 
-def _batch(conn, bid: int) -> dict[str, Any]:
+def _batch(conn, bid: int, not_found_status: int = 422) -> dict[str, Any]:
     b = _one(conn, "SELECT * FROM allocation_batches WHERE id = ?", (bid,))
     if b is None:
-        raise ReimbursementError(f"找不到分攤批次 {bid}")
+        raise ReimbursementError(f"找不到分攤批次 {bid}", http_status=not_found_status)
     return b
 
 
@@ -263,7 +272,7 @@ def _batch_finals(conn, bid: int) -> tuple[dict[int, int], dict[int, str]]:
 @_friendly_db_errors
 def settlement_remaining(sid: int) -> dict[str, int]:
     with store.connect() as conn:
-        s = _settlement(conn, sid)
+        s = _settlement(conn, sid, not_found_status=404)
         _check_scope(conn, s["case_id"])
         ref = _sum_lines(conn, "l.settlement_id = ?", [sid], None)
         return {"claim": s["claim_int"], "referenced": ref, "remaining": s["claim_int"] - ref}
@@ -272,11 +281,12 @@ def settlement_remaining(sid: int) -> dict[str, int]:
 @_friendly_db_errors
 def batch_remaining(bid: int) -> dict[str, int]:
     with store.connect() as conn:
-        b = _batch(conn, bid)
+        b = _batch(conn, bid, not_found_status=404)
         _check_scope(conn, b["case_id"])
         ref = _sum_lines(conn, "l.allocation_batch_id = ?", [bid], None)
-        return {"original": int(b["original_amount"]), "referenced": ref,
-                "remaining": int(b["original_amount"]) - ref}
+        usable = b["status"] == "locked"           # 只有已鎖定的批次能被引用；其他狀態剩餘一律視為 0
+        return {"status": b["status"], "original": int(b["original_amount"]), "referenced": ref,
+                "remaining": int(b["original_amount"]) - ref if usable else 0}
 
 
 @_friendly_db_errors
@@ -288,7 +298,7 @@ def get_form(form_id: int) -> dict[str, Any]:
 def _form_row(conn, form_id: int) -> dict[str, Any]:
     f = _one(conn, "SELECT * FROM reimbursement_forms WHERE id = ?", (form_id,))
     if f is None:
-        raise ReimbursementError(f"找不到申請單 {form_id}")
+        raise ReimbursementError(f"找不到申請單 {form_id}", http_status=404)
     _check_scope(conn, f["case_id"])
     return f
 
@@ -323,19 +333,20 @@ def _check_line_refs(conn, case_id: int, lines: list[dict[str, Any]]) -> None:
     for n, ln in enumerate(lines, start=1):
         sid = ln["settlement_id"]
         s = _settlement(conn, sid)
-        if s["case_id"] != case_id:
-            raise ReimbursementError(f"第 {n} 列的請款 {s['invoice_no'] or sid} 不屬於這個案件，不能引用")
+        if s["case_id"] != case_id:          # 先比案件，訊息不帶別案的發票號（避免洩漏）
+            raise ReimbursementError(f"第 {n} 列的請款 {sid} 不屬於這個案件，或你看不到它")
         if ln["cost_target_type"] == "batch":
             b = _batch(conn, ln["allocation_batch_id"])
+            if b["case_id"] != case_id:      # 先比案件，再講狀態，不洩漏別案批次編號與狀態
+                raise ReimbursementError(f"第 {n} 列的分攤批次 {ln['allocation_batch_id']} 不屬於這個案件，或你看不到它")
             if b["status"] != "locked":
-                raise ReimbursementError(f"第 {n} 列的分攤批次 {b['batch_no']} 還沒鎖定，不能引用")
-            if b["case_id"] != case_id:
-                raise ReimbursementError(f"第 {n} 列的分攤批次 {b['batch_no']} 不屬於這個案件")
+                raise ReimbursementError(f"第 {n} 列的分攤批次 {b['batch_no']} 不是已鎖定狀態，不能引用")
             if _one(conn, "SELECT 1 FROM allocation_batch_items WHERE batch_id = ? AND settlement_id = ?",
                     (ln["allocation_batch_id"], sid)) is None:
                 raise ReimbursementError(f"第 {n} 列的分攤批次 {b['batch_no']} 沒有涵蓋請款 {s['invoice_no'] or sid}")
-        elif _one(conn, "SELECT 1 FROM unit_master WHERE id = ?", (ln["unit_master_id"],)) is None:
-            raise ReimbursementError(f"第 {n} 列的部門不在單位主檔裡")
+        elif _one(conn, "SELECT 1 FROM unit_master WHERE id = ? AND status = 'active'",
+                  (ln["unit_master_id"],)) is None:
+            raise ReimbursementError(f"第 {n} 列的部門不在單位主檔裡（或已停用）")
 
 
 def _check_quota(conn, form_id: int, lines: list[dict[str, Any]]) -> None:
@@ -514,14 +525,20 @@ def create_draft(case_id: int, header: dict[str, Any], lines: list[dict[str, Any
 
 
 @_friendly_db_errors
-def update_draft(form_id: int, lines: list[dict[str, Any]], payees: list[dict[str, Any]], actor: str,
-                 header: dict[str, Any] | None = None) -> dict[str, Any]:
-    """改草稿或退回單。退回單仍佔額度：改完立刻重驗額度、重算分攤與快照，不能改成空單。"""
+def update_draft(form_id: int, lines: list[dict[str, Any]] | None, payees: list[dict[str, Any]] | None,
+                 actor: str, header: dict[str, Any] | None = None) -> dict[str, Any]:
+    """改草稿或退回單。退回單仍佔額度：改完立刻重驗額度、重算分攤與快照，不能改成空單。
+    lines／payees 傳 None＝不改（只改表頭時不會把明細清掉）。"""
     with store.connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        before = _form_row(conn, form_id)
+        before = _get_form(conn, form_id)
         if before["status"] not in EDITABLE_STATUSES:
             raise ReimbursementError(f"申請單{_status(before['status'])}，不能修改")
+        if lines is None:
+            lines = [dict(ln) for ln in before["lines"]]
+        if payees is None:
+            payees = [dict(p) for p in before["payees"]]
+        before = {k: v for k, v in before.items() if k not in ("lines", "payees")}
         norm = _normalize(lines)
         if before["status"] == "returned" and not norm:
             raise ReimbursementError("退回的申請單不能改成沒有明細；不要了請作廢")
@@ -600,7 +617,7 @@ def _void(conn, form_id: int, actor: str, reason: str, is_manager: bool) -> None
     if before["status"] == "void":
         raise ReimbursementError("申請單已經作廢")
     if before["status"] == "sent_to_accounting" and not is_manager:
-        raise ReimbursementError("已交會計的申請單只有主管能作廢")
+        raise ReimbursementError("已交會計的申請單只有主管能作廢", http_status=403)
     conn.execute("UPDATE reimbursement_forms SET status = 'void', voided_by = ?, voided_at = ?, void_reason = ?"
                  " WHERE id = ?", (actor, now_tpe(), str(reason).strip(), form_id))
     _audit(conn, form_id, "void", before, actor)
@@ -633,3 +650,22 @@ def create_replacement(old_form_id: int, header: dict[str, Any], lines: list[dic
         merged.update({k: v for k, v in (header or {}).items() if v is not None and k in merged})
         new_id = _create(conn, old["case_id"], merged, lines, payees, actor, replaces=old_form_id)
         return _get_form(conn, new_id)
+
+
+@_friendly_db_errors
+def list_forms(case_id: int | None = None, status: str | None = None) -> list[dict[str, Any]]:
+    with store.connect() as conn:
+        where, args = ["1 = 1"], []
+        scope = store._owner_scope.get()
+        if scope:
+            w, p = store._scope_where("contracts", scope)      # 依案件歸屬限縮（case_id IN 自己的案件）
+            where.append(w)
+            args += p
+        if case_id is not None:
+            where.append("case_id = ?")
+            args.append(_id(case_id, "案件"))
+        if status:
+            where.append("status = ?")
+            args.append(status)
+        return conn.execute(f"SELECT * FROM reimbursement_forms WHERE {' AND '.join(where)} ORDER BY id DESC",
+                            tuple(args)).fetchall()

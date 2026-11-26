@@ -1,0 +1,263 @@
+"""V2 試用版 API：分攤批次與核銷申請單（/api/v2/*）。
+
+登入、唯讀角色（CIO）擋寫入、承辦可視範圍，都沿用 V1 的 _auth_gate 與 bind_actor（每個請求已綁好）。
+本模組負責：轉呼叫服務層、把業務錯誤轉成 HTTP 狀態碼、角色檢查。
+
+角色（2026-11-26 開發者暫定，可推翻；V1 本來就把主管與助理放在同一個角色 manager_assistant）：
+- 承辦（handler）：建申請單、改自己的草稿與退回單、送出；不能交會計、退回、管分攤批次。
+- 主管／助理／組長／部長（V1 REVIEWER_ROLES）：上面全部，加上交會計、退回、分攤批次、作廢或更正已交會計的單。
+- 系統管理員（admin）：不碰業務資料的審核動作。
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field, StrictInt
+
+from app import store
+from app import v2_batches as bt
+from app import v2_reimbursement as rm
+
+REVIEWER_ROLES = ("manager_assistant", "group_leader", "department_head")   # 比照 V1，不含 admin
+MAX_ID = 2 ** 63 - 1
+
+
+def _ok(data: Any) -> dict[str, Any]:
+    return {"ok": True, "data": data}
+
+
+def _actor() -> str:
+    return store._current_actor.get()
+
+
+def _role() -> str:
+    from app.main import get_account   # 延後匯入，避免循環
+    return (get_account(_actor()) or {}).get("role_code", "")
+
+
+def _http(exc: Exception) -> HTTPException:
+    return HTTPException(status_code=getattr(exc, "http_status", 422), detail=str(exc))
+
+
+def _need_reviewer(what: str) -> None:
+    if _role() not in REVIEWER_ROLES:
+        raise HTTPException(status_code=403, detail=f"只有主管或助理能{what}")
+
+
+def _check_path_id(*ids: int) -> None:
+    for i in ids:
+        if i <= 0 or i > MAX_ID:
+            raise HTTPException(status_code=404, detail="找不到這筆資料")
+
+
+def _call(fn, *a, **kw):
+    try:
+        return _ok(fn(*a, **kw))
+    except rm.ReimbursementError as exc:          # BatchError 是它的子類別
+        raise _http(exc) from None
+
+
+Id = StrictInt
+Money = StrictInt
+
+
+class Unit(BaseModel):
+    unit_master_id: Id = Field(ge=1, le=MAX_ID)
+    basis_value: str | StrictInt
+
+
+class Item(BaseModel):
+    settlement_id: Id = Field(ge=1, le=MAX_ID)
+    covered_amount: Money = Field(ge=1, le=10 ** 15)
+
+
+class BatchIn(BaseModel):
+    case_id: Id = Field(ge=1, le=MAX_ID)
+    expense_id: Id = Field(ge=1, le=MAX_ID)
+    items: list[Item]
+    basis_type: str = "ratio"
+    units: list[Unit] | None = None
+    basis_category: str = ""
+    basis_version: str = ""
+    basis_date: str = ""
+    period_label: str = ""
+    rounding_rule: str = "top3_round_robin"
+    designated_unit_id: Id | None = Field(default=None, ge=1, le=MAX_ID)
+    note: str = ""
+
+
+class BatchUpdateIn(BaseModel):
+    items: list[Item]
+    basis_type: str = "ratio"
+    units: list[Unit] | None = None
+    basis_category: str = ""
+    rounding_rule: str | None = None
+    designated_unit_id: Id | None = Field(default=None, ge=1, le=MAX_ID)
+    basis_version: str | None = None
+    basis_date: str | None = None
+    period_label: str | None = None
+    note: str | None = None
+
+
+class CandidateIn(BaseModel):
+    basis_type: str | None = None
+    units: list[Unit] | None = None
+    basis_category: str | None = None
+    items: list[Item] | None = None
+    rounding_rule: str | None = None
+    designated_unit_id: Id | None = Field(default=None, ge=1, le=MAX_ID)
+    basis_version: str | None = None
+    basis_date: str | None = None
+    period_label: str | None = None
+    note: str = ""
+
+
+class ReasonIn(BaseModel):
+    reason: str = ""
+
+
+class FormIn(BaseModel):
+    case_id: Id = Field(ge=1, le=MAX_ID)
+    header: dict[str, Any] = Field(default_factory=dict)
+    lines: list[dict[str, Any]] = Field(default_factory=list)
+    payees: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class FormUpdateIn(BaseModel):
+    header: dict[str, Any] | None = None
+    lines: list[dict[str, Any]] | None = None       # 不傳＝不改明細（只改表頭時不會清掉）
+    payees: list[dict[str, Any]] | None = None
+
+
+class ReplaceIn(BaseModel):
+    reason: str = ""
+    header: dict[str, Any] = Field(default_factory=dict)
+    lines: list[dict[str, Any]] = Field(default_factory=list)
+    payees: list[dict[str, Any]] = Field(default_factory=list)
+
+
+def _units(units: list[Unit] | None) -> list[dict[str, Any]] | None:
+    return None if units is None else [u.model_dump() for u in units]
+
+
+def _items(items: list[Item] | None) -> list[dict[str, Any]] | None:
+    return None if items is None else [i.model_dump() for i in items]
+
+
+def register_v2_routes(app: FastAPI) -> None:
+    # ── 分攤批次 ──
+    @app.get("/api/v2/batches")
+    def v2_list_batches(case_id: int | None = None, status: str | None = None) -> dict[str, Any]:
+        return _call(bt.list_batches, case_id, status)
+
+    @app.post("/api/v2/batches", status_code=201)
+    def v2_create_batch(p: BatchIn) -> dict[str, Any]:
+        _need_reviewer("管理分攤批次")
+        return _call(bt.create_draft, p.case_id, p.expense_id, _items(p.items), p.basis_type, _units(p.units),
+                     basis_category=p.basis_category, basis_version=p.basis_version, basis_date=p.basis_date,
+                     period_label=p.period_label, rounding_rule=p.rounding_rule,
+                     designated_unit_id=p.designated_unit_id, note=p.note, actor=_actor())
+
+    @app.get("/api/v2/batches/{batch_id}")
+    def v2_get_batch(batch_id: int) -> dict[str, Any]:
+        _check_path_id(batch_id)
+        return _call(bt.get_batch, batch_id)
+
+    @app.put("/api/v2/batches/{batch_id}")
+    def v2_update_batch(batch_id: int, p: BatchUpdateIn) -> dict[str, Any]:
+        _check_path_id(batch_id)
+        _need_reviewer("管理分攤批次")
+        kw = {"designated_unit_id": p.designated_unit_id} if "designated_unit_id" in p.model_fields_set else {}
+        return _call(bt.update_draft, batch_id, _items(p.items), p.basis_type, _units(p.units),
+                     basis_category=p.basis_category, rounding_rule=p.rounding_rule, basis_version=p.basis_version,
+                     basis_date=p.basis_date, period_label=p.period_label, note=p.note, actor=_actor(), **kw)
+
+    @app.post("/api/v2/batches/{batch_id}/lock")
+    def v2_lock_batch(batch_id: int) -> dict[str, Any]:
+        _check_path_id(batch_id)
+        _need_reviewer("管理分攤批次")
+        return _call(bt.lock, batch_id, _actor())
+
+    @app.post("/api/v2/batches/{batch_id}/candidate", status_code=201)
+    def v2_candidate(batch_id: int, p: CandidateIn) -> dict[str, Any]:
+        _check_path_id(batch_id)
+        _need_reviewer("管理分攤批次")
+        kw = {"designated_unit_id": p.designated_unit_id} if "designated_unit_id" in p.model_fields_set else {}
+        return _call(bt.create_candidate, batch_id, _actor(), basis_type=p.basis_type, units=_units(p.units),
+                     basis_category=p.basis_category, items=_items(p.items), rounding_rule=p.rounding_rule,
+                     basis_version=p.basis_version, basis_date=p.basis_date, period_label=p.period_label,
+                     note=p.note, **kw)
+
+    @app.get("/api/v2/batches/{batch_id}/impact")
+    def v2_impact(batch_id: int) -> dict[str, Any]:
+        _check_path_id(batch_id)
+        return _call(bt.impact, batch_id)
+
+    @app.post("/api/v2/batches/{batch_id}/void")
+    def v2_void_batch(batch_id: int, p: ReasonIn) -> dict[str, Any]:
+        _check_path_id(batch_id)
+        _need_reviewer("管理分攤批次")
+        return _call(bt.void, batch_id, _actor(), p.reason)
+
+    # ── 核銷申請單 ──
+    @app.get("/api/v2/forms")
+    def v2_list_forms(case_id: int | None = None, status: str | None = None) -> dict[str, Any]:
+        return _call(rm.list_forms, case_id, status)
+
+    @app.post("/api/v2/forms", status_code=201)
+    def v2_create_form(p: FormIn) -> dict[str, Any]:
+        return _call(rm.create_draft, p.case_id, p.header, p.lines, p.payees, _actor())
+
+    @app.get("/api/v2/forms/{form_id}")
+    def v2_get_form(form_id: int) -> dict[str, Any]:
+        _check_path_id(form_id)
+        return _call(rm.get_form, form_id)
+
+    @app.put("/api/v2/forms/{form_id}")
+    def v2_update_form(form_id: int, p: FormUpdateIn) -> dict[str, Any]:
+        _check_path_id(form_id)
+        return _call(rm.update_draft, form_id, p.lines, p.payees, _actor(), header=p.header)
+
+    @app.post("/api/v2/forms/{form_id}/submit")
+    def v2_submit(form_id: int) -> dict[str, Any]:
+        _check_path_id(form_id)
+        return _call(rm.submit, form_id, _actor())
+
+    @app.post("/api/v2/forms/{form_id}/return")
+    def v2_return(form_id: int, p: ReasonIn) -> dict[str, Any]:
+        _check_path_id(form_id)
+        _need_reviewer("退回申請單")
+        return _call(rm.return_form, form_id, _actor(), p.reason)
+
+    @app.post("/api/v2/forms/{form_id}/send")
+    def v2_send(form_id: int) -> dict[str, Any]:
+        _check_path_id(form_id)
+        _need_reviewer("把申請單交會計")
+        return _call(rm.mark_sent, form_id, _actor())
+
+    @app.post("/api/v2/forms/{form_id}/void")
+    def v2_void_form(form_id: int, p: ReasonIn) -> dict[str, Any]:
+        _check_path_id(form_id)
+        return _call(rm.void, form_id, _actor(), p.reason, is_manager=_role() in REVIEWER_ROLES)
+
+    @app.post("/api/v2/forms/{form_id}/replace", status_code=201)
+    def v2_replace(form_id: int, p: ReplaceIn) -> dict[str, Any]:
+        _check_path_id(form_id)
+        return _call(rm.create_replacement, form_id, p.header, p.lines, p.payees, _actor(), p.reason,
+                     is_manager=_role() in REVIEWER_ROLES)
+
+    @app.get("/api/v2/forms/{form_id}/dept-amounts")
+    def v2_dept_amounts(form_id: int) -> dict[str, Any]:
+        _check_path_id(form_id)
+        return _call(lambda: {str(k): v for k, v in rm.form_dept_amounts(form_id).items()})
+
+    @app.get("/api/v2/settlements/{settlement_id}/remaining")
+    def v2_settlement_remaining(settlement_id: int) -> dict[str, Any]:
+        _check_path_id(settlement_id)
+        return _call(rm.settlement_remaining, settlement_id)
+
+    @app.get("/api/v2/batches/{batch_id}/remaining")
+    def v2_batch_remaining(batch_id: int) -> dict[str, Any]:
+        _check_path_id(batch_id)
+        return _call(rm.batch_remaining, batch_id)
