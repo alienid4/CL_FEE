@@ -182,6 +182,9 @@ def compute_totals(lines: Iterable[dict[str, Any]], payees: Iterable[dict[str, A
         if key in seen:
             raise ReimbursementError(f"受款人 {key} 的扣款填了兩次")
         seen.add(key)
+        for f in DEDUCTION_FIELDS:
+            if f in p and p[f] is None:
+                raise ReimbursementError(f"受款人 {key or '（空白）'} 的{FIELD_LABELS[f]}不是有效的金額")
         vals = {f: _int(p.get(f), f"受款人 {key or '（空白）'} 的{FIELD_LABELS[f]}") for f in DEDUCTION_FIELDS}
         if key not in per:
             if any(vals.values()):
@@ -272,8 +275,12 @@ def _batch_finals(conn, bid: int) -> tuple[dict[int, int], dict[int, str]]:
 @_friendly_db_errors
 def settlement_remaining(sid: int) -> dict[str, int]:
     with store.connect() as conn:
+        own = _one(conn, "SELECT m.case_id FROM expense_settlements s JOIN expense_masters m ON m.id = s.expense_id"
+                         " WHERE s.id = ?", (_id(sid, "請款"),))
+        if own is None:
+            raise ReimbursementError(f"找不到請款 {sid}", http_status=404)
+        _check_scope(conn, own["case_id"])          # 先驗範圍，再驗金額，避免洩漏別案發票號
         s = _settlement(conn, sid, not_found_status=404)
-        _check_scope(conn, s["case_id"])
         ref = _sum_lines(conn, "l.settlement_id = ?", [sid], None)
         return {"claim": s["claim_int"], "referenced": ref, "remaining": s["claim_int"] - ref}
 

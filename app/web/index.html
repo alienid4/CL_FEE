@@ -4,7 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>AI_FEE</title>
-    <link rel="stylesheet" href="/static/styles.css?v=v0-84-0" />
+    <link rel="stylesheet" href="/static/styles.css?v=v0-92-0" />
+    <link rel="stylesheet" href="/static/v2.css?v=v0-92-1" />
   </head>
   <body>
     <div id="build-badge" class="build-badge" title="前端／後端版本；對不上代表後端沒重啟或瀏覽器吃舊快取">前端 … ｜ 後端 …</div>
@@ -51,11 +52,13 @@
         <nav class="module-list">
           <a class="module-card" href="#cio-overview" data-roles="cio"><span>◆</span><strong>決策總覽</strong><small>大方向</small></a>
           <a class="module-card" href="#admin-console" data-roles="admin"><span>⚙</span><strong>系統管理</strong><small>設定/稽核</small></a>
+          <a class="module-card" href="#v2-workbench" data-roles="manager_assistant handler group_leader department_head"><span>☑</span><strong>我的待辦（核銷）</strong><small>試用・各案件卡在哪</small></a>
           <a class="module-card active" href="#cases-module" data-roles="cio manager_assistant handler group_leader department_head"><span>▦</span><strong>案件管理</strong><small id="nav-count-cases">案件 …</small></a>
           <a class="module-card" href="#budget" data-roles="cio manager_assistant handler group_leader department_head"><span>▦</span><strong>預算</strong><small id="nav-count-budgets">預算 …</small></a>
           <a class="module-card" href="#projects" data-roles="cio manager_assistant handler group_leader department_head"><span>▦</span><strong>專案</strong><small id="nav-count-projects">專案 …</small></a>
           <a class="module-card" href="#contracts-module" data-roles="cio manager_assistant handler group_leader department_head"><span>▦</span><strong>合約</strong><small id="nav-count-contracts">合約 …</small></a>
           <a class="module-card" href="#purchases" data-roles="cio manager_assistant handler group_leader department_head"><span>▦</span><strong>費用</strong><small id="nav-count-purchases">費用 …</small></a>
+          <a class="module-card" href="#v2-fee" data-roles="manager_assistant handler group_leader department_head"><span>％</span><strong>費用核銷（試用）</strong><small>分攤・申請單・交件包</small></a>
           <a class="module-card" href="#payments-module" data-roles="cio manager_assistant handler group_leader department_head"><span>▦</span><strong>付款</strong><small id="nav-count-payments">付款 …</small></a>
           <!-- 簽呈：依助理回饋移出左側選單（2026-07-29）。資料與 Case 360 追溯鏈的簽呈段都保留，
                「這筆付款是哪張簽呈核准的」仍查得到；面板本身仍在，靠追溯鏈的「編輯」進得去。 -->
@@ -75,6 +78,8 @@
           <div id="search-results-main"></div>
         </section>
 
+        <section class="dashboard-panel module-panel" id="v2-fee" hidden aria-label="費用核銷（試用）"><div id="v2-fee-root"></div></section>
+        <section class="dashboard-panel module-panel" id="v2-workbench" hidden aria-label="我的待辦（核銷）"><div id="v2-wb-root"></div></section>
         <section class="dashboard-panel module-panel" id="data-admin" hidden aria-label="資料管理後台">
           <div class="dashboard-head">
             <div>
@@ -1274,6 +1279,8 @@
         </section>
       </main>
     </div>
-    <script src="/static/app.js?v=v0-84-0"></script>
+    <script src="/static/app.js?v=v0-92-0"></script>
+    <aside id="v2-drawer" class="v2-drawer" hidden aria-label="明細"></aside>
+    <script src="/static/v2.js?v=v0-92-1"></script>
   </body>
 </html>

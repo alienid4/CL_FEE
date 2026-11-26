@@ -22,6 +22,7 @@ from app import v2_batches as bt
 from app import v2_delivery as dl
 from app import v2_export as ex
 from app import v2_seed as sd
+from app import v2_views as vw
 from app import v2_reimbursement as rm
 
 REVIEWER_ROLES = ("manager_assistant", "group_leader", "department_head")   # 比照 V1，不含 admin
@@ -173,6 +174,7 @@ def register_v2_routes(app: FastAPI) -> None:
     # ── 分攤批次 ──
     @app.get("/api/v2/batches")
     def v2_list_batches(case_id: int | None = None, status: str | None = None) -> dict[str, Any]:
+        _no_admin()
         return _call(bt.list_batches, case_id, status)
 
     @app.post("/api/v2/batches", status_code=201)
@@ -187,6 +189,7 @@ def register_v2_routes(app: FastAPI) -> None:
     @app.get("/api/v2/batches/{batch_id}")
     def v2_get_batch(batch_id: int) -> dict[str, Any]:
         _check_path_id(batch_id)
+        _no_admin()
         return _call(bt.get_batch, batch_id)
 
     @app.put("/api/v2/batches/{batch_id}")
@@ -220,6 +223,7 @@ def register_v2_routes(app: FastAPI) -> None:
     @app.get("/api/v2/batches/{batch_id}/impact")
     def v2_impact(batch_id: int) -> dict[str, Any]:
         _check_path_id(batch_id)
+        _no_admin()
         return _call(bt.impact, batch_id)
 
     @app.post("/api/v2/batches/{batch_id}/void")
@@ -232,6 +236,7 @@ def register_v2_routes(app: FastAPI) -> None:
     # ── 核銷申請單 ──
     @app.get("/api/v2/forms")
     def v2_list_forms(case_id: int | None = None, status: str | None = None) -> dict[str, Any]:
+        _no_admin()
         return _call(rm.list_forms, case_id, status)
 
     @app.post("/api/v2/forms", status_code=201)
@@ -242,6 +247,7 @@ def register_v2_routes(app: FastAPI) -> None:
     @app.get("/api/v2/forms/{form_id}")
     def v2_get_form(form_id: int) -> dict[str, Any]:
         _check_path_id(form_id)
+        _no_admin()
         return _call(rm.get_form, form_id)
 
     @app.put("/api/v2/forms/{form_id}")
@@ -286,12 +292,14 @@ def register_v2_routes(app: FastAPI) -> None:
     @app.get("/api/v2/forms/{form_id}/dept-amounts")
     def v2_dept_amounts(form_id: int) -> dict[str, Any]:
         _check_path_id(form_id)
+        _no_admin()
         return _call(lambda: {str(k): v for k, v in rm.form_dept_amounts(form_id).items()})
 
     # ── 交件包 ──
     @app.get("/api/v2/forms/{form_id}/package")
     def v2_package(form_id: int) -> dict[str, Any]:
         _check_path_id(form_id)
+        _no_admin()
         return _call(dl.package, form_id)
 
     @app.post("/api/v2/forms/{form_id}/package")
@@ -335,6 +343,7 @@ def register_v2_routes(app: FastAPI) -> None:
     def v2_export(form_id: int) -> Response:
         _check_path_id(form_id)
         _no_admin()
+        _no_admin()
         try:
             data, info = ex.build_workbook(form_id)
         except rm.ReimbursementError as exc:
@@ -346,6 +355,52 @@ def register_v2_routes(app: FastAPI) -> None:
                         headers={"Content-Disposition":
                                  f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{utf8_name}"})
 
+    # ── 畫面用的唯讀查詢 ──
+    @app.get("/api/v2/cases")
+    def v2_cases() -> dict[str, Any]:
+        _no_admin()
+        return _call(vw.list_cases)
+
+    @app.get("/api/v2/cases/{case_id}/overview")
+    def v2_case_overview(case_id: int) -> dict[str, Any]:
+        _check_path_id(case_id)
+        _no_admin()
+        return _call(vw.case_overview, case_id)
+
+    @app.get("/api/v2/cases/{case_id}/settlements")
+    def v2_case_settlements(case_id: int) -> dict[str, Any]:
+        _check_path_id(case_id)
+        _no_admin()
+        return _call(vw.allocatable_settlements, case_id)
+
+    @app.get("/api/v2/cases/{case_id}/documents")
+    def v2_case_documents(case_id: int) -> dict[str, Any]:
+        _check_path_id(case_id)
+        _no_admin()
+        return _call(vw.case_documents, case_id)
+
+    @app.get("/api/v2/units")
+    def v2_units() -> dict[str, Any]:
+        _no_admin()
+        return _call(vw.units)
+
+    @app.get("/api/v2/categories")
+    def v2_categories() -> dict[str, Any]:
+        _no_admin()
+        return _call(vw.categories)
+
+    @app.get("/api/v2/workbench")
+    def v2_workbench(mine: bool = False) -> dict[str, Any]:
+        _no_admin()
+        return _call(vw.workbench, mine, _actor())
+
+    @app.get("/api/v2/me")
+    def v2_me() -> dict[str, Any]:
+        _no_admin()
+        role = _role()
+        return _ok({"username": _actor(), "role": role, "reviewer": role in REVIEWER_ROLES,
+                    "read_only": role in ("cio",), "admin": role == "admin"})
+
     # ── V2 示範資料（掛 dev-console：承辦被前綴擋、CIO 唯讀擋） ──
     @app.get("/api/dev-console/v2-demo/status")
     def v2_demo_status() -> dict[str, Any]:
@@ -354,6 +409,8 @@ def register_v2_routes(app: FastAPI) -> None:
     @app.post("/api/dev-console/v2-demo/load")
     def v2_demo_load() -> dict[str, Any]:
         _no_admin()
+        if _role() != "manager_assistant":
+            raise HTTPException(status_code=403, detail="只有主管／助理能載入示範資料")
         return _call(sd.load_v2_demo)
 
     @app.post("/api/dev-console/v2-demo/clear")
@@ -364,9 +421,11 @@ def register_v2_routes(app: FastAPI) -> None:
     @app.get("/api/v2/settlements/{settlement_id}/remaining")
     def v2_settlement_remaining(settlement_id: int) -> dict[str, Any]:
         _check_path_id(settlement_id)
+        _no_admin()
         return _call(rm.settlement_remaining, settlement_id)
 
     @app.get("/api/v2/batches/{batch_id}/remaining")
     def v2_batch_remaining(batch_id: int) -> dict[str, Any]:
         _check_path_id(batch_id)
+        _no_admin()
         return _call(rm.batch_remaining, batch_id)

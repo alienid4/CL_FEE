@@ -81,6 +81,17 @@ def load_v2_demo() -> dict[str, Any]:
     from app import v2_reimbursement as rm
 
     clear_v2_demo()
+    token = store._owner_scope.set(None)          # 示範資料由主管／助理建立，建立過程不受範圍限制
+    try:
+        return _build(bt, dl, rm)
+    except Exception:
+        clear_v2_demo()                            # 失敗就整套清掉，不留半套
+        raise
+    finally:
+        store._owner_scope.reset(token)
+
+
+def _build(bt, dl, rm) -> dict[str, Any]:
     with store.connect() as conn:
         cid = conn.execute("INSERT INTO cases (case_code, title, owner, status, amount) VALUES (?, ?, ?, 'approved', ?)",
                            (CASE_CODE, "［測試］儲存設備維護", "ap03", 120000)).lastrowid

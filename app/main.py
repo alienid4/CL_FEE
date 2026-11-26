@@ -1012,7 +1012,7 @@ CSV_COLUMNS: dict[str, list[tuple[str, str]]] = {
 
 # 後端建置日期／標記（單一來源）：由 /health 回傳，前端徽章拿來跟自己的版本比對。
 # 每次改後端就 bump；若前端徽章顯示的後端日期不對，代表 uvicorn 沒重啟。
-BACKEND_BUILD = "v0.91.0 · 2026-11-26 · V2 示範資料"
+BACKEND_BUILD = "v0.92.0 · 2026-11-26 · V2 助理畫面（費用核銷試用）"
 
 # 試辦免密碼登入：預設關（測試維持嚴格密碼驗證）；上線試辦的伺服器用環境變數 PILOT_PASSWORDLESS=1 打開。
 # 打開後，內建帳號（ap01~ap04/admin）從下拉選單選角色即可登入、不需密碼。僅供 localhost 試辦，勿用於正式環境。
@@ -1050,6 +1050,8 @@ LOCAL_AUTH_USERS: dict[str, dict[str, Any]] = {
         "display_name": "主管/助理",
         "default_module": "cases-module",
         "allowed_modules": [
+            "v2-workbench",  # V2 試用：我的待辦（核銷）
+            "v2-fee",        # V2 試用：費用核銷
             "budget",
             "projects",
             "portfolio",
@@ -1075,6 +1077,8 @@ LOCAL_AUTH_USERS: dict[str, dict[str, Any]] = {
         "display_name": "承辦",
         "default_module": "cases-module",
         "allowed_modules": [
+            "v2-workbench",  # V2 試用：我的待辦（核銷）
+            "v2-fee",        # V2 試用：費用核銷
             "budget", "projects", "signoff", "contracts-module", "portfolio", "cases-module",
             "purchases", "payments-module", "data-review", "data-admin",
         ],
@@ -1088,6 +1092,8 @@ LOCAL_AUTH_USERS: dict[str, dict[str, Any]] = {
         "display_name": "助理B",
         "default_module": "cases-module",
         "allowed_modules": [
+            "v2-workbench",  # V2 試用：我的待辦（核銷）
+            "v2-fee",        # V2 試用：費用核銷
             "budget",
             "projects",
             "portfolio",
@@ -1117,6 +1123,8 @@ LOCAL_AUTH_USERS: dict[str, dict[str, Any]] = {
         "group_name": "網路組",          # 組長管哪一組；可見範圍＝這一組的案件
         "default_module": "cases-module",
         "allowed_modules": [
+            "v2-workbench",  # V2 試用：我的待辦（核銷）
+            "v2-fee",        # V2 試用：費用核銷
             "budget", "projects", "portfolio", "signoff", "cases-module", "data-review",
             "contracts-module", "purchases", "payments-module", "data-admin",
         ],
@@ -1130,6 +1138,8 @@ LOCAL_AUTH_USERS: dict[str, dict[str, Any]] = {
         "display_name": "部長",
         "default_module": "cases-module",
         "allowed_modules": [
+            "v2-workbench",  # V2 試用：我的待辦（核銷）
+            "v2-fee",        # V2 試用：費用核銷
             "budget", "projects", "portfolio", "signoff", "cases-module", "data-review",
             "contracts-module", "purchases", "payments-module", "io-center", "data-admin",
         ],
