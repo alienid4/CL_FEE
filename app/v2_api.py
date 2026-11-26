@@ -394,11 +394,19 @@ def register_v2_routes(app: FastAPI) -> None:
         _no_admin()
         return _call(vw.workbench, mine, _actor())
 
+    @app.get("/api/v2/summary")
+    def v2_summary(year: str = "") -> dict[str, Any]:
+        _no_admin()
+        return _call(vw.department_summary, year[:4])
+
     @app.get("/api/v2/me")
     def v2_me() -> dict[str, Any]:
         _no_admin()
         role = _role()
-        return _ok({"username": _actor(), "role": role, "reviewer": role in REVIEWER_ROLES,
+        from app.main import get_account
+        acct = get_account(_actor()) or {}
+        return _ok({"username": _actor(), "display_name": acct.get("display_name") or _actor(), "role": role,
+                    "reviewer": role in REVIEWER_ROLES,
                     "read_only": role in ("cio",), "admin": role == "admin"})
 
     # ── V2 示範資料（掛 dev-console：承辦被前綴擋、CIO 唯讀擋） ──

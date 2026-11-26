@@ -146,12 +146,14 @@
     const o = V2.ov, c = o.case;
     const open = o.forms.filter((f) => f.status === "submitted").length;
     const kTxt = o.contracts.length ? o.contracts.map((k) => `${esc(k.contract_code)}（${money(k.amount)}）`).join("、") : "無合約";
+    const used = o.kpi.contract_total ? Math.round(o.kpi.claimed * 100 / o.kpi.contract_total) : null;
+    const usage = used === null ? "" : `　｜　合約已請款 <b style="color:${used > 100 ? "var(--v2-err)" : "inherit"}">${used}%</b>${used > 100 ? "（超過合約金額）" : ""}`;
     const tabs = [["overview", "總覽", ""], ["allocation", "請款與分攤", ""],
       ["form", "申請單", `<small style="color:var(--v2-mute)">${o.forms.filter((f) => f.status !== "void").length}</small>`],
       ["delivery", "交件包", open ? `<small>交件中 ${open}</small>` : ""]];
     return `<nav class="v2-crumb" aria-label="目前位置"><button type="button" data-act="case-list">費用核銷（試用）</button> › ${esc(c.case_code)} ${esc(c.title)}</nav>
       <header class="v2-card" style="padding:12px 20px"><div class="v2-head"><div><h1>${esc(c.case_code)} ${esc(c.title)}</h1>
-      <div class="v2-sub">承辦 ${esc(c.owner || "—")}　｜　合約 ${kTxt}　｜　費用 ${o.expenses.map((e) => esc(e.expense_name)).join("、") || "—"}</div></div></div></header>
+      <div class="v2-sub">承辦 ${esc(c.owner || "—")}　｜　合約 ${kTxt}　｜　費用 ${o.expenses.map((e) => esc(e.expense_name)).join("、") || "—"}${usage}</div></div></div></header>
       <div class="v2-tabs" role="tablist" aria-label="案件分頁">${tabs.map(([k2, l, extra]) => `<button type="button" role="tab" aria-selected="${V2.tab === k2}" data-act="tab" data-tab="${k2}">${l} ${extra}</button>`).join("")}
       <button type="button" role="tab" aria-selected="false" data-act="v1-cases">文件與紀錄（V1）</button></div>`;
   }
@@ -234,7 +236,7 @@
     const [batches, sets] = await Promise.all([run(() => get(`/api/v2/batches?case_id=${V2.caseId}`)), run(() => get(`/api/v2/cases/${V2.caseId}/settlements`))]);
     if (!V2.cats) V2.cats = (await run(() => get("/api/v2/categories"))) || [];
     const list = (batches || []).slice().reverse();
-    const chips = list.map((b) => `<button type="button" class="v2-chip" aria-pressed="${b.id === V2.batchId}" data-act="pick-batch" data-id="${esc(b.id)}">${esc(b.batch_no)} ${tag(BATCH_STATE, b.status)}</button>`).join("");
+    const chips = list.map((b) => `<button type="button" class="v2-chip" aria-pressed="${b.id === V2.batchId}" data-act="pick-batch" data-id="${esc(b.id)}">${esc(b.batch_no)} <span class="v2-note">${esc(b.period_label || "")} ${money(b.original_amount)}</span> ${tag(BATCH_STATE, b.status)}</button>`).join("");
     const add = canEdit() && reviewer() ? `<button type="button" class="v2-btn dashed" data-act="new-batch">＋ 新增分攤批次</button>` : "";
     const ro = !reviewer() ? `<div class="v2-msg info">只能看：分攤批次由助理或主管建立與鎖定。你可以在申請單引用已鎖定的批次。</div>` : "";
     let body = "";
@@ -276,7 +278,11 @@
       `${table("alloc-units", [NO, { k: "name", label: "部門", html: (r) => `${esc(r.code || "")} ${esc(r.name || "")}` },
         { k: "basis_value", label: a.basis === "headcount" ? "人數" : "比例（%）", num: true, nosort: true, html: (r) => `<input type="text" class="amt" aria-label="${esc(r.name || "")} ${a.basis === "headcount" ? "人數" : "比例"}" data-act="unit-val" data-id="${esc(r.unit_master_id)}" value="${esc(r.basis_value)}">` },
         { k: "x", label: "", nosort: true, html: (r) => link("unit-del", `data-id="${esc(r.unit_master_id)}"`, "移除") }], unitRows)}
-       <div class="v2-row"><select id="v2-unit-add" aria-label="要加入的部門">${unitOpts}</select><button type="button" class="v2-btn" data-act="unit-add">加入部門</button></div>`;
+       <div class="v2-row"><select id="v2-unit-add" aria-label="要加入的部門">${unitOpts}</select><button type="button" class="v2-btn" data-act="unit-add">加入部門</button>
+       <button type="button" class="v2-btn" data-act="alloc-reuse">沿用上一批的方式與部門</button></div>
+       ${(() => { const sum = a.units.reduce((x, u) => x + (Number(String(u.basis_value).replace(/,/g, "")) || 0), 0);
+         if (a.basis === "ratio") { const ok = Math.abs(sum - 100) <= 0.01; return `<div class="v2-msg ${ok ? "ok" : "warn"}" role="status">比例合計 ${sum.toFixed(4).replace(/\.?0+$/, "")}%${ok ? " ✓" : "，要等於 100%"}</div>`; }
+         return `<div class="v2-msg info" role="status">人數合計 ${sum}</div>`; })()}`;
     const lines = draft ? numbered(draft.lines.map((l) => ({ ...l, finalN: l.final_amount, rawN: Number(l.raw_amount) })), "A") : [];
     const result = draft ? `<section class="v2-card"><div class="v2-head"><h2>③ 分攤結果　${esc(draft.batch_no)}（草稿${draft.replaces_batch_id ? "・候選版本" : ""}）　<span style="font-size:14px;color:var(--v2-ok-dark)">合計 ${money(draft.original_amount)} ✓ 等於原額</span></h2>
       <div class="v2-row"><button type="button" class="v2-btn" data-act="batch-void" data-id="${esc(draft.id)}">作廢草稿…</button><button type="button" class="v2-btn primary" data-act="batch-lock" data-id="${esc(draft.id)}">確認並鎖定 → 接著開申請單</button></div></div>
@@ -400,7 +406,7 @@
         id: f.id, header: { apply_date: f.apply_date, settle_month: f.settle_month, applicant: f.applicant, apply_dept: f.apply_dept, payment_method: f.payment_method || "transfer", note: f.note },
         lines: f.lines.map((l) => ({ settlement_id: l.settlement_id, item_name: l.item_name, amount: String(l.amount), cost_target_type: l.cost_target_type, allocation_batch_id: l.allocation_batch_id, unit_master_id: l.unit_master_id, dept_name: l.dept_name, payee_type: l.payee_type, payee: l.payee, vendor_tax_id: l.vendor_tax_id, employee_no: l.employee_no })),
         payees: f.payees.map((p) => ({ payee_key: p.payee_key, tax_withheld: String(p.tax_withheld), nhi_withheld: String(p.nhi_withheld), advance_offset: String(p.advance_offset) })),
-      } : (V2.formDraft || { id: null, header: { payment_method: "transfer" }, lines: [], payees: [] });
+      } : (V2.formDraft || { id: null, header: newHeader(), lines: [], payees: [] });
     }
     const d = V2.formDraft;
     const banner = f && f.status === "returned" ? `<div class="v2-msg warn"><b>已退回：${esc(f.return_reason)}</b>　改好明細後按「重新送出」。</div>` : "";
@@ -411,7 +417,7 @@
       <td><input type="text" aria-label="L${i + 1} 項目" data-act="fl" data-i="${i}" data-f="item_name" value="${esc(l.item_name || "")}" placeholder="項目"></td>
       <td><select aria-label="L${i + 1} 引用請款" data-act="fl" data-i="${i}" data-f="settlement_id"><option value="">選請款</option>${setOpts(l.settlement_id)}</select></td>
       <td><select aria-label="L${i + 1} 費用歸屬" data-act="fl" data-i="${i}" data-f="cost_target_type"><option value="batch" ${l.cost_target_type === "batch" ? "selected" : ""}>引用分攤批次</option><option value="dept" ${l.cost_target_type === "dept" ? "selected" : ""}>直接掛部門</option></select>
-        ${l.cost_target_type === "dept" ? `<select aria-label="L${i + 1} 部門" data-act="fl" data-i="${i}" data-f="unit_master_id"><option value="">選部門</option>${unitOpts(l.unit_master_id)}</select>` : `<select aria-label="L${i + 1} 分攤批次" data-act="fl" data-i="${i}" data-f="allocation_batch_id"><option value="">${l.settlement_id ? "選批次" : "先選請款"}</option>${batchOpts(l.settlement_id, l.allocation_batch_id)}</select>`}</td>
+        ${l.cost_target_type === "dept" ? `<select aria-label="L${i + 1} 部門" data-act="fl" data-i="${i}" data-f="unit_master_id"><option value="">選部門</option>${unitOpts(l.unit_master_id)}</select>` : `<select aria-label="L${i + 1} 分攤批次" data-act="fl" data-i="${i}" data-f="allocation_batch_id"><option value="">${l.settlement_id ? "選批次" : "先選請款"}</option>${batchOpts(l.settlement_id, l.allocation_batch_id)}</select>${l.settlement_id && !batchOpts(l.settlement_id, null) ? '<div class="v2-note">這筆請款還沒有鎖定的分攤批次：請助理先分攤，或改成直接掛部門</div>' : ""}`}</td>
       <td class="num"><input type="text" inputmode="numeric" class="amt" aria-label="L${i + 1} 金額" data-act="fl" data-i="${i}" data-f="amount" value="${esc(l.amount ?? "")}"></td>
       <td><select aria-label="L${i + 1} 受款人類型" data-act="fl" data-i="${i}" data-f="payee_type"><option value="vendor" ${l.payee_type !== "employee" ? "selected" : ""}>廠商</option><option value="employee" ${l.payee_type === "employee" ? "selected" : ""}>員工</option></select>
         <input type="text" aria-label="L${i + 1} 受款人" data-act="fl" data-i="${i}" data-f="payee" value="${esc(l.payee || "")}" placeholder="受款人" style="width:120px"></td>
@@ -435,8 +441,18 @@
       <section class="v2-card"><div class="v2-head"><h2>申請明細（原表最多 5 列）</h2><button type="button" class="v2-btn dashed" data-act="fl-add" ${d.lines.length >= 5 ? "disabled" : ""}>＋ 加一列</button></div>
       <div class="v2-tablebox"><table><caption class="v2-sr">申請明細編輯</caption><thead><tr><th scope="col">項次</th><th scope="col">項目</th><th scope="col">引用請款（剩餘）</th><th scope="col">費用歸屬（二選一）</th><th scope="col" class="num">金額</th><th scope="col">受款人</th><th scope="col">統編／員編</th><th scope="col"><span class="v2-sr">刪除</span></th></tr></thead>
       <tbody>${lineRows || `<tr><td colspan="8" class="v2-note">還沒有明細，按「＋ 加一列」。</td></tr>`}</tbody></table></div></section>
+      ${d.lines.length ? `<div class="v2-msg info" role="note">送出後交件包要附：申請單、${[...new Set(d.lines.map((l) => { const st = sets.find((x) => x.id === Number(l.settlement_id)); return st ? `發票 ${st.invoice_no || "請款 " + st.id}` : ""; }).filter(Boolean))].join("、")}${d.lines.some((l) => l.cost_target_type === "batch" && l.allocation_batch_id) ? "、分攤表" : ""}${V2.ov.contracts.length ? "、合約" : ""}。</div>` : ""}
       <section class="v2-card"><h2>每位受款人的扣款（實付不能小於 0）</h2><div class="v2-tablebox"><table><caption class="v2-sr">受款人扣款編輯</caption><thead><tr><th scope="col">項次</th><th scope="col">受款人</th><th scope="col" class="num">代扣稅款</th><th scope="col" class="num">補充保費</th><th scope="col" class="num">暫借款</th></tr></thead>
       <tbody>${payRows || `<tr><td colspan="5" class="v2-note">明細填了統編或員編後，這裡會出現受款人。</td></tr>`}</tbody></table></div></section>`;
+  }
+
+  function newHeader() {
+    const t = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    let dept = "";
+    try { dept = localStorage.getItem("v2.applyDept") || ""; } catch (_e) { dept = ""; }
+    return { payment_method: "transfer", apply_date: `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`,
+      settle_month: `${t.getFullYear()}-${pad(t.getMonth() + 1)}`, applicant: (V2.me && V2.me.display_name) || "", apply_dept: dept };
   }
 
   function payeeKeys(d) { return [...new Set(d.lines.map((l) => ((l.payee_type === "employee" ? l.employee_no : l.vendor_tax_id) || "").trim()).filter(Boolean))]; }
@@ -497,7 +513,8 @@
         ${pkg.self_checked.length ? `<br><span style="color:var(--v2-warn)">⚠ 有 ${pkg.self_checked.length} 項是送出的人自己核對的，交會計時會標示給主管看</span>` : ""}</div>
         <button type="button" class="v2-btn primary" data-act="form-send" data-id="${esc(cur.id)}" ${pkg.ready && reviewer() && canEdit() ? "" : "disabled"}>${reviewer() ? "交會計" : "交會計（助理或主管）"}</button></section>`;
     const pick = forms.length > 1 ? `<label class="v2-row" style="font-size:14px">哪一張申請單 <select data-act="dl-form" aria-label="哪一張申請單的交件包">${forms.map((f) => `<option value="${esc(f.id)}" ${f.id === cur.id ? "selected" : ""}>${esc(f.form_no)}（${esc((FORM_STATE[f.status] || [f.status])[0])}）</option>`).join("")}</select></label>` : "";
-    return `${pick}${head}<section class="v2-card"><div class="v2-head"><h2>文件清單（必附的由系統依申請單自動列出）</h2>${live && canEdit() ? `<button type="button" class="v2-btn dashed" data-act="dl-add" data-id="${esc(cur.id)}">＋ 加選填文件</button>` : ""}</div>
+    const bulk = live && canEdit() ? `<button type="button" class="v2-btn" data-act="dl-all" data-f="received">必附全部標成收到</button>${reviewer() ? `<button type="button" class="v2-btn" data-act="dl-all" data-f="verified">收到的全部標成核對過</button>` : ""}` : "";
+    return `${pick}${head}<section class="v2-card"><div class="v2-head"><h2>文件清單（必附的由系統依申請單自動列出）</h2><div class="v2-row">${bulk}${live && canEdit() ? `<button type="button" class="v2-btn dashed" data-act="dl-add" data-id="${esc(cur.id)}">＋ 加選填文件</button>` : ""}</div></div>
       ${table("dl-items", cols, rows, "", "交件文件")}<p class="v2-note">已核對的項目，「收到」會鎖住（要先由主管或助理取消核對）。申請單改過，「申請單」那一項會自動變回待核對；不再需要的項目標「不需要」、不擋交會計。</p></section>
       <section class="v2-card"><div class="v2-head"><h2>要交給會計的檔案</h2><a class="v2-btn" style="display:inline-flex;align-items:center;text-decoration:none" href="/api/v2/forms/${esc(cur.id)}/export.xlsx">匯出原格式 Excel（申請單＋分攤表）</a></div><p class="v2-note">版面與公式跟原本的 Excel 一樣，打開會自己算。</p></section>`;
   }
@@ -507,6 +524,43 @@
     drawer("掛檔案", docs.length ? `<p class="v2-note">選這個案件在 V1「文件」裡的檔案：</p>${table("attach", [NO, { k: "file_name", label: "檔名" }, { k: "document_type", label: "類型" },
       { k: "x", label: "", nosort: true, html: (r) => link("dl-attach-pick", `data-id="${esc(itemId)}" data-doc="${esc(r.id)}"`, "選這個") }], numbered(docs, "F"))}` :
       `<div class="v2-empty"><span>這個案件在 V1 還沒有文件。</span><button type="button" class="v2-btn" data-act="v1-cases">去 V1 上傳文件</button></div>`);
+  }
+
+  // ── 全部門總覽（部長／處長／助理；放在待辦最上面） ─
+  async function summaryHtml() {
+    const y = V2.sumYear || "";
+    const s = await run(() => get(`/api/v2/summary${y ? "?year=" + encodeURIComponent(y) : ""}`));
+    if (!s) return "";
+    V2.summary = s;
+    const k = s.kpi;
+    const cards = [["T1", "已請款", k.claimed, `${s.cases} 個案件`, "claimed"], ["T2", "已交會計", k.sent, "部門已結案", "sent"],
+      ["T3", "核銷進行中", k.in_progress, `退回 ${s.returned} 張`, "progress"], ["T4", "還沒分攤", k.unallocated, s.self_checked ? `自送自核 ${s.self_checked} 張` : "", "unallocated"]];
+    const depts = numbered(s.departments, "U");
+    const att = numbered(s.attention, "N");
+    const thisYear = String(new Date().getFullYear());
+    return `<section class="v2-card"><div class="v2-head"><h2>全部門總覽（看得到的案件）</h2>
+      <label class="v2-row" style="font-size:14px">年度 <select data-act="sum-year" aria-label="總覽年度"><option value="">全部</option>${[thisYear, String(+thisYear + 1), String(+thisYear - 1)].map((yy) => `<option ${yy === y ? "selected" : ""}>${yy}</option>`).join("")}</select></label></div>
+      <div class="v2-kpis">${cards.map(([no, l, v, sub, key]) => `<button type="button" class="v2-kpi" data-act="sum-kpi" data-key="${key}" aria-label="${l} ${money(v)}，點看明細"><span>${no}　${l}</span><b>${money(v)}</b><small>${esc(sub)}</small></button>`).join("")}</div>
+      <div class="v2-split"><div><h3 style="margin:4px 0;font-size:15px">各部門本期分攤（送出以上）</h3>${table("sum-dept", [NO, { k: "name", label: "部門" }, { k: "amount", label: "金額", num: true, html: (r) => money(r.amount) }], depts, "", "各部門分攤")}</div>
+      <div><h3 style="margin:4px 0;font-size:15px">需要注意（停 3 天以上、退回、超過合約）</h3>${table("sum-att", [NO, { k: "kind", label: "類型", html: (r) => `<span class="v2-tag warn">${esc(r.kind)}</span>` },
+        { k: "case", label: "案件", html: (r) => link("wb-go", `data-case="${esc(r.case_id)}" data-tab="${r.form_id ? "form" : "overview"}" data-form="${esc(r.form_id || "")}"`, esc(r.case)) },
+        { k: "detail", label: "說明" }, { k: "days", label: "天", num: true, html: (r) => r.days === null || r.days === undefined ? "—" : esc(r.days) }], att, "", "需要注意")}</div></div>
+      <p class="v2-note">各承辦手上的待辦：${s.handlers.map((h) => `${esc(h.handler)} ${h.count} 筆`).join("、") || "沒有"}</p></section>`;
+  }
+
+  async function sumKpiDrawer(key) {
+    const sets = [];
+    for (const c of (await run(() => get("/api/v2/cases"))) || []) {
+      const rows = (await run(() => get(`/api/v2/cases/${c.id}/settlements`))) || [];
+      rows.forEach((s) => sets.push({ ...s, case: `${c.case_code} ${c.title}`, case_id: c.id }));
+    }
+    const y = V2.sumYear || "";
+    const val = { claimed: "claim_amount", sent: "sent", progress: "in_progress", unallocated: "free" }[key];
+    const rows = numbered(sets.filter((s) => (!y || (s.settle_month || "").startsWith(y)) && s[val] > 0).map((s) => ({ ...s, v: s[val] })), "R");
+    drawer({ claimed: "已請款明細", sent: "已交會計明細", progress: "核銷進行中明細", unallocated: "還沒分攤明細" }[key],
+      table("sumk-" + key, [NO, { k: "case", label: "案件", html: (r) => link("wb-go", `data-case="${esc(r.case_id)}" data-tab="overview"`, esc(r.case)) },
+        { k: "invoice_no", label: "發票" }, { k: "settle_month", label: "月份" }, { k: "v", label: "金額", num: true, html: (r) => money(r.v) }], rows,
+        `<tr><td colspan="4">合計</td><td class="num">${money(rows.reduce((a, r) => a + r.v, 0))}</td></tr>`));
   }
 
   // ── 我的待辦 ───────────────────────────────────────
@@ -523,7 +577,10 @@
     const lanes = Object.keys(names).map((k) => `<button type="button" class="v2-lane" aria-pressed="${V2.wb.lane === k}" data-act="lane" data-lane="${k}"><span>${k}　${names[k]}</span><b>${w.counts[k]}</b><span style="color:var(--v2-warn)">${esc((notes[k] || (() => ""))(w.lanes[k]))}</span></button>`).join("");
     const handlers = [...new Set(Object.values(w.lanes).flat().map((r) => r.handler).filter(Boolean))];
     const rowsAll = numbered(w.lanes[V2.wb.lane], V2.wb.lane + "-");
-    const rows = V2.wb.handler ? rowsAll.filter((r) => r.handler === V2.wb.handler) : rowsAll;
+    const qText = (V2.wb.q || "").trim();
+    const rows = rowsAll.filter((r) => (!V2.wb.handler || r.handler === V2.wb.handler)
+      && (!qText || `${r.case} ${r.ref} ${r.why}`.includes(qText)));
+    const summary = reviewer() ? await summaryHtml() : "";
     const readOnly = V2.me && V2.me.read_only;
     const reviewerLane = ["W1", "W2", "W5"].includes(V2.wb.lane);
     const waitOnly = readOnly || (!reviewer() && reviewerLane);
@@ -535,8 +592,9 @@
     paint(root, shell(`<div class="v2-head"><div><h1 style="margin:0;font-size:24px">我的待辦（核銷）</h1><div class="v2-sub">點數字看是哪幾筆，再點一筆直接進那個案件的那一頁。</div></div>
       <div class="v2-row"><div class="v2-row" role="radiogroup" aria-label="看誰的"><label class="v2-chip"><input type="radio" name="v2-scope" data-act="wb-scope" value="all" ${V2.wb.mine ? "" : "checked"}> 全部看得到的</label>
       <label class="v2-chip"><input type="radio" name="v2-scope" data-act="wb-scope" value="mine" ${V2.wb.mine ? "checked" : ""}> 我經手的</label></div>
-      <label class="v2-row" style="font-size:14px">承辦 <select data-act="wb-handler" aria-label="依承辦篩選"><option value="">全部</option>${handlers.map((h) => `<option ${h === V2.wb.handler ? "selected" : ""}>${esc(h)}</option>`).join("")}</select></label></div></div>
-      <div class="v2-lanes">${lanes}</div><section class="v2-card"><h2>${V2.wb.lane} ${names[V2.wb.lane]}（${rows.length} 筆）</h2>${table("wb-" + V2.wb.lane, cols, rows, "", names[V2.wb.lane])}</section>`));
+      <label class="v2-row" style="font-size:14px">承辦 <select data-act="wb-handler" aria-label="依承辦篩選"><option value="">全部</option>${handlers.map((h) => `<option ${h === V2.wb.handler ? "selected" : ""}>${esc(h)}</option>`).join("")}</select></label>
+      <label class="v2-row" style="font-size:14px">找 <input type="text" data-act="wb-q" aria-label="用案號、單號或發票找" placeholder="案號／單號／發票" value="${esc(V2.wb.q || "")}" style="width:160px"></label></div></div>
+      ${summary}<div class="v2-lanes">${lanes}</div><section class="v2-card"><h2>${V2.wb.lane} ${names[V2.wb.lane]}（${rows.length} 筆）</h2>${table("wb-" + V2.wb.lane, cols, rows, "", names[V2.wb.lane])}</section>`));
   }
 
   // ── 事件 ───────────────────────────────────────────
@@ -587,6 +645,32 @@
     if (act === "v1-cases") { closeDrawer(); return document.querySelector('a.module-card[href="#cases-module"]')?.click(); }
     if (act === "v1-expenses") { closeDrawer(); return document.querySelector('a.module-card[href="#purchases"]')?.click(); }
     if (act === "kpi") return kpiDrawer(el.dataset.key);
+    if (act === "sum-kpi") return sumKpiDrawer(el.dataset.key);
+    if (act === "dl-all") {
+      const field = el.dataset.f;                 // received／verified
+      const pkg = await run(() => get(`/api/v2/forms/${V2.deliveryFormId}/package`));
+      if (!pkg || V2.busy) return;
+      V2.busy = true;
+      try {
+        for (const it of pkg.items.filter((i) => i.required && !i.obsolete && !i[field] && (field === "received" || i.received))) {
+          if (!(await run(() => send(`/api/v2/delivery-items/${it.id}/${field}`, "POST", { value: true })))) break;
+        }
+      } finally { V2.busy = false; }
+      say("ok", field === "received" ? "必附文件都標成收到了" : "收到的必附文件都標成核對過了");
+      return renderFee();
+    }
+    if (act === "alloc-reuse") {
+      const all = (await run(() => get(`/api/v2/batches?case_id=${V2.caseId}&status=locked`))) || [];
+      if (!all.length) { say("info", "這個案件還沒有鎖定過的批次可以沿用"); return renderFee(); }
+      const last = await run(() => get(`/api/v2/batches/${all[0].id}`));
+      if (last) {
+        V2.alloc.basis = last.basis_type; V2.alloc.category = last.basis_category; V2.alloc.rule = last.rounding_rule;
+        V2.alloc.designated = last.designated_unit_id; V2.alloc.version = last.basis_version;
+        V2.alloc.units = last.basis_type === "category" ? [] : last.lines.map((l) => ({ unit_master_id: l.unit_master_id, basis_value: l.basis_value }));
+        say("ok", `已沿用 ${last.batch_no} 的分攤方式與各部門基準`);
+      }
+      return renderFee();
+    }
     if (act === "period") return periodDrawer(id);
     if (act === "why-line") return drawer(`${el.dataset.name} 的分攤額怎麼來`, `<p>取整前精確值 <b>${esc(el.dataset.raw)}</b>，四捨五入後再加尾差 <b>${esc(el.dataset.adj)}</b>。</p><p class="v2-note">尾差規則：預設給分攤最多的前三個部門輪流，1 元 1 元給；也可改成指定單位或最大餘數法。</p>`);
     if (act === "why-total") return drawer(`${el.dataset.label} 怎麼算`, `<p>${{ F10: "合計＝各列明細金額加總", F11: "代扣稅款＝各受款人代扣稅款加總", F12: "代扣補充保費＝各受款人加總", F13: "暫借款＝各受款人加總", F14: "實付款＝F10 − F11 − F12 − F13" }[el.dataset.label] || ""}</p><p class="v2-note">各受款人的數字在「每位受款人的扣款與實付」表。</p>`);
@@ -607,7 +691,7 @@
     }
     if (act === "batch-lock") {
       const b = await run(() => send(`/api/v2/batches/${id}/lock`, "POST"), "已鎖定，接著開申請單");
-      if (b) { V2.tab = "form"; V2.formId = null; V2.formDraft = { id: null, header: { payment_method: "transfer" }, payees: [],
+      if (b) { V2.tab = "form"; V2.formId = null; V2.formDraft = { id: null, header: newHeader(), payees: [],
         lines: b.items.map((i) => ({ settlement_id: i.settlement_id, amount: String(i.covered_amount), cost_target_type: "batch", allocation_batch_id: b.id, payee_type: "vendor" })) }; }
       return renderFee();
     }
@@ -622,10 +706,10 @@
     }
     // 申請單
     if (act === "pick-form") { closeDrawer(); V2.tab = "form"; V2.formId = id; V2.formDraft = null; return renderFee(); }
-    if (act === "new-form") { V2.formId = null; V2.formDraft = { id: null, header: { payment_method: "transfer" }, lines: [], payees: [] }; return renderFee(); }
+    if (act === "new-form") { V2.formId = null; V2.formDraft = { id: null, header: newHeader(), lines: [], payees: [] }; return renderFee(); }
     if (act === "form-cancel") { V2.formDraft = null; return renderFee(); }
     if (act === "fl-add") { V2.formDraft.lines.push({ cost_target_type: "batch", payee_type: "vendor" }); return renderFee(); }
-    if (act === "fl-del") { V2.formDraft.lines.splice(Number(el.dataset.i), 1); return renderFee(); }
+    if (act === "fl-del") { if (!window.confirm(`確定刪除 L${Number(el.dataset.i) + 1}？`)) return; V2.formDraft.lines.splice(Number(el.dataset.i), 1); return renderFee(); }
     if (act === "form-save") {
       let p;
       try { p = formPayload(); } catch (err) { say("err", err.message); return renderFee(); }
@@ -678,13 +762,28 @@
     if (act === "claim-cover") { V2.alloc.items[id] = el.value; return renderFee(); }
     if (act === "alloc-basis") { V2.alloc.basis = el.value; return renderFee(); }
     if (act === "alloc-field") { V2.alloc[el.dataset.f] = el.value; if (el.dataset.f === "rule") return renderFee(); return; }
-    if (act === "unit-val") { const u = V2.alloc.units.find((x) => Number(x.unit_master_id) === id); if (u) u.basis_value = el.value; return; }
-    if (act === "fh") { V2.formDraft.header[el.dataset.f] = el.value; return; }
+    if (act === "unit-val") { const u = V2.alloc.units.find((x) => Number(x.unit_master_id) === id); if (u) u.basis_value = el.value; return renderFee(); }
+    if (act === "fh") {
+      V2.formDraft.header[el.dataset.f] = el.value;
+      if (el.dataset.f === "apply_dept") { try { localStorage.setItem("v2.applyDept", el.value); } catch (_e) { /* 瀏覽器不給存就算了 */ } }
+      return;
+    }
     if (act === "fl") {
       const l = V2.formDraft.lines[Number(el.dataset.i)];
       l[el.dataset.f] = el.value;
       if (el.dataset.f === "unit_master_id") l.dept_name = "";                  // 換部門：名稱跟著主檔重帶
-      if (el.dataset.f === "settlement_id") l.allocation_batch_id = null;        // 換請款：批次要重選
+      if (el.dataset.f === "settlement_id") {                                    // 換請款：批次要重選，廠商與統編從請款帶
+        l.allocation_batch_id = null;
+        const sets = V2.cache.get(`/api/v2/cases/${V2.caseId}/settlements`) || [];
+        const st = sets.find((x) => x.id === Number(el.value));
+        if (st) {
+          if (!l.payee) l.payee = st.vendor_name || "";
+          if (!l.vendor_tax_id && (l.payee_type || "vendor") === "vendor") l.vendor_tax_id = st.vendor_tax_id || "";
+          if (!l.item_name) l.item_name = `${(V2.ov && V2.ov.expenses[0] && V2.ov.expenses[0].expense_name) || "費用"} ${st.settle_month || ""}`.trim();
+          if (!l.amount) l.amount = String(st.remaining > 0 ? st.remaining : "");
+          if (st.batches.length === 1 && (l.cost_target_type || "batch") === "batch") l.allocation_batch_id = st.batches[0].id;
+        }
+      }
       if (["cost_target_type", "payee_type", "settlement_id", "vendor_tax_id", "employee_no"].includes(el.dataset.f)) return renderFee();
       return;
     }
@@ -701,6 +800,8 @@
     }
     if (act === "wb-scope") { V2.wb.mine = el.value === "mine"; return renderWorkbench(true); }
     if (act === "wb-handler") { V2.wb.handler = el.value; return renderWorkbench(false); }
+    if (act === "wb-q") { V2.wb.q = el.value; return renderWorkbench(false); }
+    if (act === "sum-year") { V2.sumYear = el.value; return renderWorkbench(false); }
   });
 
   // 面板變成看得到時才載入；看不到時關抽屜（用 MutationObserver，不覆寫 V1 的函式）

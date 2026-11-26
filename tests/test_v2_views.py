@@ -140,3 +140,18 @@ def test_null_deduction_rejected_and_no_invoice_leak(tmp_path, monkeypatch):
     r = h.get("/api/v2/settlements/900/remaining")
     assert r.status_code == 403 and "SECRET" not in r.text
     h.__exit__(None, None, None)
+
+
+def test_department_summary(tmp_path, monkeypatch):
+    c, d = _loaded(tmp_path, monkeypatch)
+    s = c.get("/api/v2/summary").json()["data"]
+    assert s["kpi"] == {"claimed": 60000, "sent": 20000, "in_progress": 20000, "unallocated": 20000}
+    assert s["cases"] >= 1 and s["returned"] == 0
+    assert sum(x["amount"] for x in s["departments"]) == 40000     # 已交會計＋交件中的分攤
+    assert [x["amount"] for x in s["departments"]] == sorted((x["amount"] for x in s["departments"]), reverse=True)
+    assert sum(h["count"] for h in s["handlers"]) == 2               # W1 + W4 各一筆
+    assert c.get("/api/v2/summary?year=1999").json()["data"]["kpi"]["claimed"] == 0
+    c.__exit__(None, None, None)
+    a = _client(tmp_path, monkeypatch, login="admin")
+    assert a.get("/api/v2/summary").status_code == 403
+    a.__exit__(None, None, None)

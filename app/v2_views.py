@@ -46,7 +46,7 @@ def _settlements(conn, case_ids: list[int]) -> list[dict[str, Any]]:
     h = _marks(HOLDING_STATUSES)
     rows = conn.execute(f"""
         SELECT s.id, s.expense_id, s.schedule_id, s.invoice_no, s.invoice_date, s.claim_amount, s.settle_month,
-               s.billing_start, s.billing_end, m.case_id
+               s.billing_start, s.billing_end, s.vendor_name, s.vendor_tax_id, m.case_id
           FROM expense_settlements s JOIN expense_masters m ON m.id = s.expense_id
           LEFT JOIN expense_sections se ON se.id = s.section_id
          WHERE m.case_id IN ({_marks(case_ids)}) AND COALESCE(se.archived, 0) = 0
@@ -255,3 +255,63 @@ def workbench(mine_only: bool = False, actor: str = "") -> dict[str, Any]:
                         lanes["W4"].append({**row, "why": gap, "self_checked": len(pkg["self_checked"]), "since": since,
                                             "days": _days_since(since)})
         return {"lanes": lanes, "counts": {k: len(v) for k, v in lanes.items()}}
+
+
+@_friendly_db_errors
+def department_summary(year: str = "") -> dict[str, Any]:
+    """全部門總覽（部長／處長）：四個金額、各部門本期分攤合計、需要注意的單、各承辦待辦數。只算看得到的案件。"""
+    with store.connect() as conn:
+        w, p = _case_scope("c")
+        cases = {c["id"]: c for c in conn.execute(f"SELECT c.id, c.case_code, c.title, c.owner FROM cases c"
+                                                   f" WHERE EXISTS (SELECT 1 FROM expense_masters m WHERE m.case_id = c.id){w}",
+                                                   tuple(p))}
+        ids = list(cases)
+        sets = [s for s in _settlements(conn, ids) if not year or (s["settle_month"] or "").startswith(year)]
+        kpi = {"claimed": sum(s["claim_amount"] for s in sets), "sent": sum(s["sent"] for s in sets),
+               "in_progress": sum(s["in_progress"] for s in sets), "unallocated": sum(s["free"] for s in sets)}
+        dept: dict[str, int] = {}
+        returned = self_checked = 0
+        attention: list[dict[str, Any]] = []
+        if ids:
+            m = _marks(ids)
+            for r in conn.execute(f"SELECT a.unit_master_id AS u, a.unit_name, a.unit_code, SUM(a.amount) AS s"
+                                  f" FROM reimbursement_line_allocations a JOIN reimbursement_lines l ON l.id = a.line_id"
+                                  f" JOIN reimbursement_forms f ON f.id = l.form_id WHERE f.case_id IN ({m})"
+                                  f" AND f.status IN ('submitted', 'returned', 'sent_to_accounting')"
+                                  f"{' AND f.settle_month LIKE ?' if year else ''} GROUP BY a.unit_master_id",
+                                  tuple([*ids, *([year + '%'] if year else [])])):
+                key = f"{r['unit_code']} {r['unit_name']}".strip()
+                dept[key] = dept.get(key, 0) + int(r["s"])
+            for r in conn.execute(f"SELECT l.unit_master_id AS u, l.dept_name, SUM(l.amount) AS s FROM reimbursement_lines l"
+                                  f" JOIN reimbursement_forms f ON f.id = l.form_id WHERE f.case_id IN ({m})"
+                                  f" AND l.cost_target_type = 'dept' AND f.status IN ('submitted', 'returned', 'sent_to_accounting')"
+                                  f"{' AND f.settle_month LIKE ?' if year else ''} GROUP BY l.unit_master_id, l.dept_name",
+                                  tuple([*ids, *([year + '%'] if year else [])])):
+                dept[r["dept_name"] or f"單位 {r['u']}"] = dept.get(r["dept_name"] or f"單位 {r['u']}", 0) + int(r["s"])
+            returned = conn.execute(f"SELECT COUNT(*) AS n FROM reimbursement_forms WHERE case_id IN ({m}) AND status = 'returned'",
+                                    tuple(ids)).fetchone()["n"]
+            # 已請款超過合約總額
+            for r in conn.execute(f"SELECT m.case_id, k.contract_code, k.amount, SUM(s.claim_amount) AS claimed"
+                                  f" FROM expense_settlements s JOIN expense_masters m ON m.id = s.expense_id"
+                                  f" JOIN contracts k ON k.id = m.contract_id WHERE m.case_id IN ({m})"
+                                  f" GROUP BY m.case_id, k.id HAVING k.amount > 0 AND SUM(s.claim_amount) > k.amount", tuple(ids)):
+                c = cases[r["case_id"]]
+                attention.append({"case_id": r["case_id"], "case": f"{c['case_code']} {c['title']}", "kind": "超過合約",
+                                  "detail": f"合約 {r['contract_code']} {int(r['amount']):,}，已請款 {int(r['claimed']):,}", "days": None})
+        wb = workbench()
+        for lane, label in (("W3", "退回或草稿"), ("W4", "交件包卡住"), ("W1", "還沒分攤")):
+            for row in wb["lanes"][lane]:
+                if (row.get("days") or 0) >= 3 or row.get("tag") == "退回":
+                    attention.append({"case_id": row["case_id"], "case": row["case"], "kind": label,
+                                      "detail": f"{row['ref']}：{row['why']}", "days": row.get("days"),
+                                      "form_id": row.get("form_id")})
+        self_checked = sum(1 for r in wb["lanes"]["W4"] + wb["lanes"]["W5"] if r.get("self_checked"))
+        load: dict[str, int] = {}
+        for rows in wb["lanes"].values():
+            for r in rows:
+                load[r["handler"] or "（未指定）"] = load.get(r["handler"] or "（未指定）", 0) + 1
+        attention.sort(key=lambda a: -(a["days"] or 0))
+        return {"kpi": kpi, "cases": len(ids), "returned": returned, "self_checked": self_checked,
+                "departments": sorted(({"name": k, "amount": v} for k, v in dept.items()), key=lambda d: -d["amount"]),
+                "attention": attention[:20], "handlers": sorted(({"handler": k, "count": v} for k, v in load.items()),
+                                                               key=lambda d: -d["count"])}
