@@ -556,6 +556,8 @@ def update_draft(form_id: int, lines: list[dict[str, Any]] | None, payees: list[
         if before["status"] == "returned":
             _check_quota(conn, form_id, norm)
             _lock_in(conn, form_id, actor)
+            from app import v2_delivery as dl      # 延後匯入（v2_delivery 也匯入本模組）
+            dl.sync_package(conn, form_id, actor, form_changed=True)
         _audit(conn, form_id, "update", before, actor)
         return _get_form(conn, form_id)
 
@@ -577,6 +579,8 @@ def submit(form_id: int, actor: str) -> dict[str, Any]:
         _lock_in(conn, form_id, actor)
         conn.execute("UPDATE reimbursement_forms SET status = 'submitted', submitted_by = ?, submitted_at = ?"
                      " WHERE id = ?", (actor, now_tpe(), form_id))
+        from app import v2_delivery as dl          # 送出時自動列出交件包；重送（退回後）申請單那一項要重新核對
+        dl.sync_package(conn, form_id, actor, form_changed=before["status"] == "returned")
         _audit(conn, form_id, "submit", {k: v for k, v in before.items() if k not in ("lines", "payees")}, actor)
         return _get_form(conn, form_id)
 
@@ -598,15 +602,26 @@ def return_form(form_id: int, actor: str, reason: str) -> dict[str, Any]:
 
 @_friendly_db_errors
 def mark_sent(form_id: int, actor: str) -> dict[str, Any]:
-    """交會計＝部門結案。交件包檢查在 S6 加上。"""
+    """交會計＝部門結案。必附文件都要收到且核對過（交件包，契約 4.1 規則 9）。"""
     with store.connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         before = _form_row(conn, form_id)
         if before["status"] != "submitted":
             raise ReimbursementError(f"申請單{_status(before['status'])}，只有已送出的能交會計")
+        from app import v2_delivery as dl
+        dl.sync_package(conn, form_id, actor)
+        pkg = dl.evaluate(conn, before)
+        if pkg["missing"]:
+            names = "、".join(f"{m['doc_label']}{(' ' + m['note']) if m.get('note') else ''}（{m['reason']}）"
+                             for m in pkg["missing"])
+            raise ReimbursementError(f"交件包還有 {len(pkg['missing'])} 項必附文件還沒核對：{names}")
         conn.execute("UPDATE reimbursement_forms SET status = 'sent_to_accounting', sent_by = ?, sent_at = ?"
                      " WHERE id = ?", (actor, now_tpe(), form_id))
-        _audit(conn, form_id, "send_to_accounting", before, actor)
+        after = _one(conn, "SELECT * FROM reimbursement_forms WHERE id = ?", (form_id,))
+        after["delivery_snapshot"] = [{k: it[k] for k in ("doc_type", "note", "source_key", "received_by", "received_at",
+                                                         "verified_by", "verified_at", "document_id")}
+                                      for it in pkg["items"] if it["required"] and not it["obsolete"]]
+        store.write_audit_log(conn, "reimbursement_forms", form_id, "send_to_accounting", before, after, actor=actor)
         return _get_form(conn, form_id)
 
 

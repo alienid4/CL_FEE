@@ -54,6 +54,14 @@ def env(tmp_path, monkeypatch):
     return rm
 
 
+def ready(fid):
+    """交會計前把交件包整理好（S6 起交會計要先核對必附文件）。"""
+    from app import v2_delivery as dl
+    for it in dl.build_package(fid, "ap04")["items"]:
+        dl.set_received(it["id"], True, "ap04")
+        dl.set_verified(it["id"], True, "ap04", is_reviewer=True)
+
+
 VENDOR = {"payee_type": "vendor", "payee_key": "12345678", "payee": "甲廠商", "vendor_tax_id": "12345678"}
 
 
@@ -198,7 +206,7 @@ def test_void_requires_reason_and_accounting_needs_manager(env):
     with pytest.raises(env.ReimbursementError, match="原因"):
         env.void(f["id"], "ap04", "")
     env.submit(f["id"], "ap04")
-    env.mark_sent(f["id"], "ap04")     # S6 會加交件包檢查；這裡先測狀態
+    ready(f["id"]); env.mark_sent(f["id"], "ap04")     # S6 會加交件包檢查；這裡先測狀態
     with pytest.raises(env.ReimbursementError, match="主管"):
         env.void(f["id"], "ap04", "寄錯")
     env.void(f["id"], "ap02", "寄錯", is_manager=True)
@@ -391,7 +399,7 @@ def test_audit_log_written_for_every_change(env):
     env.submit(f["id"], "ap04")
     env.return_form(f["id"], "ap02", "補件")
     env.submit(f["id"], "ap04")
-    env.mark_sent(f["id"], "ap04")
+    ready(f["id"]); env.mark_sent(f["id"], "ap04")
     env.void(f["id"], "ap02", "錯", is_manager=True)
     c = _db()
     acts = [r[0] for r in c.execute(

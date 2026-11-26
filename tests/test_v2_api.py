@@ -45,6 +45,13 @@ def make_client(tmp_path, monkeypatch):
         c.__exit__(None, None, None)
 
 
+def ready(c, fid):
+    items = c.post(f"/api/v2/forms/{fid}/package").json()["data"]["items"]
+    for it in items:
+        assert c.post(f"/api/v2/delivery-items/{it['id']}/received", json={"value": True}).status_code == 200
+        assert c.post(f"/api/v2/delivery-items/{it['id']}/verified", json={"value": True}).status_code == 200
+
+
 def _batch_and_form(c):
     b = c.post("/api/v2/batches", json={"case_id": 74, "expense_id": 1, "basis_type": "ratio", "units": RATIO,
                                         "items": [{"settlement_id": 11, "covered_amount": 20000}]})
@@ -70,6 +77,8 @@ def test_assistant_full_flow(make_client):
     r = c.post(f"/api/v2/forms/{fid}/return", json={"reason": "發票日期不符"})
     assert r.json()["data"]["status"] == "returned"
     c.post(f"/api/v2/forms/{fid}/submit")
+    assert c.post(f"/api/v2/forms/{fid}/send").status_code == 422          # 交件包還沒整理
+    ready(c, fid)
     assert c.post(f"/api/v2/forms/{fid}/send").json()["data"]["status"] == "sent_to_accounting"
     assert c.post(f"/api/v2/forms/{fid}/void", json={"reason": "寄錯"}).json()["data"]["status"] == "void"
     assert [x["id"] for x in c.get("/api/v2/forms?case_id=74").json()["data"]] == [fid]
@@ -104,6 +113,10 @@ def test_case14_handler_sees_only_own_cases(make_client):
     h.post(f"/api/v2/forms/{fid}/submit")
     assert h.post(f"/api/v2/forms/{fid}/return", json={"reason": "x"}).status_code == 403   # 承辦不能退回
     assert h.post(f"/api/v2/forms/{fid}/send").status_code == 403                             # 承辦不能交會計
+    pkg = h.post(f"/api/v2/forms/{fid}/package").json()["data"]["items"]
+    assert h.post(f"/api/v2/delivery-items/{pkg[0]['id']}/received", json={"value": True}).status_code == 200
+    assert h.post(f"/api/v2/delivery-items/{pkg[0]['id']}/verified", json={"value": True}).status_code == 403  # 承辦不能核對
+    ready(admin_side, fid)
     assert admin_side.post(f"/api/v2/forms/{fid}/send").status_code == 200
     r = h.post(f"/api/v2/forms/{fid}/void", json={"reason": "錯"})
     assert r.status_code == 403 and "主管" in r.json()["detail"]                              # 已交會計只有主管能作廢
@@ -140,7 +153,8 @@ def test_admin_is_not_manager(make_client):
     a = make_client("ap04")
     _, fid = _batch_and_form(a)
     a.post(f"/api/v2/forms/{fid}/submit")
-    a.post(f"/api/v2/forms/{fid}/send")
+    ready(a, fid)
+    assert a.post(f"/api/v2/forms/{fid}/send").status_code == 200
     adm = make_client("admin")
     r = adm.post(f"/api/v2/forms/{fid}/void", json={"reason": "x"})
     assert r.status_code == 403

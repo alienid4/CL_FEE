@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, StrictInt
 
 from app import store
 from app import v2_batches as bt
+from app import v2_delivery as dl
 from app import v2_reimbursement as rm
 
 REVIEWER_ROLES = ("manager_assistant", "group_leader", "department_head")   # 比照 V1，不含 admin
@@ -43,6 +44,11 @@ def _http(exc: Exception) -> HTTPException:
 def _need_reviewer(what: str) -> None:
     if _role() not in REVIEWER_ROLES:
         raise HTTPException(status_code=403, detail=f"只有主管或助理能{what}")
+
+
+def _no_admin() -> None:
+    if _role() == "admin":
+        raise HTTPException(status_code=403, detail="系統管理員不處理業務資料")
 
 
 def _check_path_id(*ids: int) -> None:
@@ -117,6 +123,20 @@ class ReasonIn(BaseModel):
     reason: str = ""
 
 
+class FlagIn(BaseModel):
+    value: bool = True
+
+
+class DeliveryItemIn(BaseModel):
+    doc_type: str = "other"
+    note: str = ""
+    document_id: Id | None = Field(default=None, ge=1, le=MAX_ID)
+
+
+class AttachIn(BaseModel):
+    document_id: Id | None = Field(default=None, ge=1, le=MAX_ID)
+
+
 class FormIn(BaseModel):
     case_id: Id = Field(ge=1, le=MAX_ID)
     header: dict[str, Any] = Field(default_factory=dict)
@@ -153,6 +173,7 @@ def register_v2_routes(app: FastAPI) -> None:
 
     @app.post("/api/v2/batches", status_code=201)
     def v2_create_batch(p: BatchIn) -> dict[str, Any]:
+        _no_admin()
         _need_reviewer("管理分攤批次")
         return _call(bt.create_draft, p.case_id, p.expense_id, _items(p.items), p.basis_type, _units(p.units),
                      basis_category=p.basis_category, basis_version=p.basis_version, basis_date=p.basis_date,
@@ -166,6 +187,7 @@ def register_v2_routes(app: FastAPI) -> None:
 
     @app.put("/api/v2/batches/{batch_id}")
     def v2_update_batch(batch_id: int, p: BatchUpdateIn) -> dict[str, Any]:
+        _no_admin()
         _check_path_id(batch_id)
         _need_reviewer("管理分攤批次")
         kw = {"designated_unit_id": p.designated_unit_id} if "designated_unit_id" in p.model_fields_set else {}
@@ -175,12 +197,14 @@ def register_v2_routes(app: FastAPI) -> None:
 
     @app.post("/api/v2/batches/{batch_id}/lock")
     def v2_lock_batch(batch_id: int) -> dict[str, Any]:
+        _no_admin()
         _check_path_id(batch_id)
         _need_reviewer("管理分攤批次")
         return _call(bt.lock, batch_id, _actor())
 
     @app.post("/api/v2/batches/{batch_id}/candidate", status_code=201)
     def v2_candidate(batch_id: int, p: CandidateIn) -> dict[str, Any]:
+        _no_admin()
         _check_path_id(batch_id)
         _need_reviewer("管理分攤批次")
         kw = {"designated_unit_id": p.designated_unit_id} if "designated_unit_id" in p.model_fields_set else {}
@@ -196,6 +220,7 @@ def register_v2_routes(app: FastAPI) -> None:
 
     @app.post("/api/v2/batches/{batch_id}/void")
     def v2_void_batch(batch_id: int, p: ReasonIn) -> dict[str, Any]:
+        _no_admin()
         _check_path_id(batch_id)
         _need_reviewer("管理分攤批次")
         return _call(bt.void, batch_id, _actor(), p.reason)
@@ -207,6 +232,7 @@ def register_v2_routes(app: FastAPI) -> None:
 
     @app.post("/api/v2/forms", status_code=201)
     def v2_create_form(p: FormIn) -> dict[str, Any]:
+        _no_admin()
         return _call(rm.create_draft, p.case_id, p.header, p.lines, p.payees, _actor())
 
     @app.get("/api/v2/forms/{form_id}")
@@ -216,33 +242,39 @@ def register_v2_routes(app: FastAPI) -> None:
 
     @app.put("/api/v2/forms/{form_id}")
     def v2_update_form(form_id: int, p: FormUpdateIn) -> dict[str, Any]:
+        _no_admin()
         _check_path_id(form_id)
         return _call(rm.update_draft, form_id, p.lines, p.payees, _actor(), header=p.header)
 
     @app.post("/api/v2/forms/{form_id}/submit")
     def v2_submit(form_id: int) -> dict[str, Any]:
+        _no_admin()
         _check_path_id(form_id)
         return _call(rm.submit, form_id, _actor())
 
     @app.post("/api/v2/forms/{form_id}/return")
     def v2_return(form_id: int, p: ReasonIn) -> dict[str, Any]:
+        _no_admin()
         _check_path_id(form_id)
         _need_reviewer("退回申請單")
         return _call(rm.return_form, form_id, _actor(), p.reason)
 
     @app.post("/api/v2/forms/{form_id}/send")
     def v2_send(form_id: int) -> dict[str, Any]:
+        _no_admin()
         _check_path_id(form_id)
         _need_reviewer("把申請單交會計")
         return _call(rm.mark_sent, form_id, _actor())
 
     @app.post("/api/v2/forms/{form_id}/void")
     def v2_void_form(form_id: int, p: ReasonIn) -> dict[str, Any]:
+        _no_admin()
         _check_path_id(form_id)
         return _call(rm.void, form_id, _actor(), p.reason, is_manager=_role() in REVIEWER_ROLES)
 
     @app.post("/api/v2/forms/{form_id}/replace", status_code=201)
     def v2_replace(form_id: int, p: ReplaceIn) -> dict[str, Any]:
+        _no_admin()
         _check_path_id(form_id)
         return _call(rm.create_replacement, form_id, p.header, p.lines, p.payees, _actor(), p.reason,
                      is_manager=_role() in REVIEWER_ROLES)
@@ -251,6 +283,49 @@ def register_v2_routes(app: FastAPI) -> None:
     def v2_dept_amounts(form_id: int) -> dict[str, Any]:
         _check_path_id(form_id)
         return _call(lambda: {str(k): v for k, v in rm.form_dept_amounts(form_id).items()})
+
+    # ── 交件包 ──
+    @app.get("/api/v2/forms/{form_id}/package")
+    def v2_package(form_id: int) -> dict[str, Any]:
+        _check_path_id(form_id)
+        return _call(dl.package, form_id)
+
+    @app.post("/api/v2/forms/{form_id}/package")
+    def v2_build_package(form_id: int) -> dict[str, Any]:
+        _no_admin()
+        _check_path_id(form_id)
+        return _call(dl.build_package, form_id, _actor())
+
+    @app.post("/api/v2/forms/{form_id}/package/items", status_code=201)
+    def v2_add_delivery_item(form_id: int, p: DeliveryItemIn) -> dict[str, Any]:
+        _no_admin()
+        _check_path_id(form_id)
+        return _call(dl.add_item, form_id, p.doc_type, p.note, _actor(), document_id=p.document_id)
+
+    @app.post("/api/v2/delivery-items/{item_id}/received")
+    def v2_received(item_id: int, p: FlagIn) -> dict[str, Any]:
+        _no_admin()
+        _check_path_id(item_id)
+        return _call(dl.set_received, item_id, p.value, _actor())
+
+    @app.post("/api/v2/delivery-items/{item_id}/verified")
+    def v2_verified(item_id: int, p: FlagIn) -> dict[str, Any]:
+        _no_admin()
+        _check_path_id(item_id)
+        _need_reviewer("核對交件文件")
+        return _call(dl.set_verified, item_id, p.value, _actor(), is_reviewer=True)
+
+    @app.post("/api/v2/delivery-items/{item_id}/document")
+    def v2_attach_document(item_id: int, p: AttachIn) -> dict[str, Any]:
+        _no_admin()
+        _check_path_id(item_id)
+        return _call(dl.attach_document, item_id, p.document_id, _actor())
+
+    @app.delete("/api/v2/delivery-items/{item_id}")
+    def v2_remove_delivery_item(item_id: int) -> dict[str, Any]:
+        _no_admin()
+        _check_path_id(item_id)
+        return _call(dl.remove_item, item_id, _actor())
 
     @app.get("/api/v2/settlements/{settlement_id}/remaining")
     def v2_settlement_remaining(settlement_id: int) -> dict[str, Any]:

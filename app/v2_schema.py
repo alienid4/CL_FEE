@@ -187,6 +187,8 @@ CREATE TABLE IF NOT EXISTS delivery_items (
     verified_by VARCHAR(64),
     verified_at VARCHAR(32),
     note TEXT NOT NULL DEFAULT '',
+    source_key VARCHAR(64) NOT NULL DEFAULT '',        -- 必附項的來源：form / settlement:ID / batch:ID / contract:ID
+    obsolete INTEGER NOT NULL DEFAULT 0 CHECK (obsolete IN (0, 1)),   -- 申請單改了、不再需要的必附項
     created_by VARCHAR(64) NOT NULL DEFAULT '',
     created_at VARCHAR(32) NOT NULL DEFAULT '',
     CHECK (verified = 0 OR received = 1)               -- 沒收到不能勾核對過
@@ -257,3 +259,11 @@ V2_STATUS_VALUES: dict[str, dict[str, set[str]]] = {
 
 def create_v2_tables(conn: sqlite3.Connection) -> None:
     conn.executescript(V2_SCHEMA)
+    # 早期建出的 delivery_items 沒有來源鍵與失效標記，補欄位（只新增欄位，不動資料）
+    cols = {r[1] if not isinstance(r, dict) else r["name"] for r in conn.execute("PRAGMA table_info(delivery_items)")}
+    if "source_key" not in cols:
+        conn.execute("ALTER TABLE delivery_items ADD COLUMN source_key VARCHAR(64) NOT NULL DEFAULT ''")
+    if "obsolete" not in cols:
+        conn.execute("ALTER TABLE delivery_items ADD COLUMN obsolete INTEGER NOT NULL DEFAULT 0")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_delivery_source ON delivery_items(form_id, source_key)"
+                 " WHERE source_key <> ''")
