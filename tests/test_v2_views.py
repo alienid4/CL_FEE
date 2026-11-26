@@ -44,8 +44,8 @@ def test_settlements_and_lists(tmp_path, monkeypatch):
 def test_workbench_lanes(tmp_path, monkeypatch):
     c, d = _loaded(tmp_path, monkeypatch)
     w = c.get("/api/v2/workbench").json()["data"]
-    # 10 個示範案件合計：W1 還沒分攤 10 筆、W2 分攤草稿 1、W3 退回＋草稿 2、W4 交件包未齊 3、W5 可交會計 2
-    assert w["counts"] == {"W1": 10, "W2": 1, "W3": 2, "W4": 3, "W5": 2}
+    # 示範案件合計：W1 還沒分攤 6 筆、W2 分攤草稿 1、W3 退回＋草稿 2、W4 交件包未齊 2、W5 可交會計 2
+    assert w["counts"] == {"W1": 6, "W2": 1, "W3": 2, "W4": 2, "W5": 2}
     w4 = next(r for r in w["lanes"]["W4"] if r["case_id"] == d["case_id"])
     w1 = next(r for r in w["lanes"]["W1"] if r["case_id"] == d["case_id"])
     assert "分攤表" in w4["why"] and w1["amount"] == 20000
@@ -120,7 +120,7 @@ def test_workbench_w2_has_batch_id_and_mine_filter(tmp_path, monkeypatch):
     w = c.get("/api/v2/workbench").json()["data"]
     assert w["lanes"]["W2"][0]["batch_id"] and w["lanes"]["W2"][0]["days"] is not None
     mine = c.get("/api/v2/workbench?mine=true").json()["data"]          # ap04 建過批次 → 算經手
-    assert mine["counts"]["W2"] == 2                                  # 示範的影印機案分攤草稿也是 ap04 建的
+    assert mine["counts"]["W2"] == 2                                  # 示範的空調保養案分攤草稿也是 ap04 建的
     c.__exit__(None, None, None)
 
 
@@ -150,14 +150,14 @@ def test_null_deduction_rejected_and_no_invoice_leak(tmp_path, monkeypatch):
 def test_department_summary(tmp_path, monkeypatch):
     c, d = _loaded(tmp_path, monkeypatch)
     s = c.get("/api/v2/summary").json()["data"]
-    assert s["kpi"] == {"claimed": 927000, "sent": 634000, "in_progress": 153000, "unallocated": 134000}
-    assert s["cases"] == 10 and s["returned"] == 1 and s["self_checked"] == 1
+    assert s["kpi"] == {"claimed": 645000, "sent": 440000, "in_progress": 75000, "unallocated": 110000}
+    assert s["cases"] == 6 and s["returned"] == 1 and s["self_checked"] == 1
     assert s["attention"][0]["kind"] == "超過合約"                   # 超過合約永遠排最前面
     assert max(a["days"] or 0 for a in s["attention"]) > 100         # 網路線路月租那幾期卡很久
     assert len(s["departments"]) == 5
-    assert sum(x["amount"] for x in s["departments"]) == 634000 + 153000   # 已交會計＋交件中的分攤
+    assert sum(x["amount"] for x in s["departments"]) == 440000 + 75000     # 已交會計＋交件中的分攤
     assert [x["amount"] for x in s["departments"]] == sorted((x["amount"] for x in s["departments"]), reverse=True)
-    assert sum(h["count"] for h in s["handlers"]) == 18 and {h["handler"] for h in s["handlers"]} == {"ap03", "ap05"}
+    assert sum(h["count"] for h in s["handlers"]) == 13 and {h["handler"] for h in s["handlers"]} == {"ap03", "ap05"}
     assert c.get("/api/v2/summary?year=1999").json()["data"]["kpi"]["claimed"] == 0
     c.__exit__(None, None, None)
     a = _client(tmp_path, monkeypatch, login="admin")
@@ -178,7 +178,7 @@ def test_summary_merges_same_unit_and_year_filters_everything(tmp_path, monkeypa
     s = c.get("/api/v2/summary").json()["data"]
     names = [x["name"] for x in s["departments"]]
     assert len(names) == len(set(names))                       # 同一單位不會拆兩列
-    assert sum(x["amount"] for x in s["departments"]) == 787000 + 5000
+    assert sum(x["amount"] for x in s["departments"]) == 515000 + 5000
     old = c.get("/api/v2/summary?year=1999").json()["data"]
     assert old["returned"] == 0 and old["attention"] == [] and old["handlers"] == [] and old["cases"] == 0
     c.__exit__(None, None, None)

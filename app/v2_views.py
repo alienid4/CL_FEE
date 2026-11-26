@@ -112,25 +112,53 @@ def _period_state(s: dict[str, Any] | None) -> tuple[str, str, int | None]:
 
 @_friendly_db_errors
 def list_cases() -> list[dict[str, Any]]:
-    """有費用資料的案件（V2 核銷入口的案件清單）。"""
+    """V2 案件清單：有預算、專案、合約或費用資料的案件，附「目前階段」（流程從哪裡開始、走到哪）。"""
     with store.connect() as conn:
         w, p = _case_scope("c")
-        return conn.execute(f"""
+        rows = conn.execute(f"""
             SELECT c.id, c.case_code, c.title, c.owner, c.status,
+                   CASE WHEN EXISTS (SELECT 1 FROM expense_settlements s JOIN expense_masters m ON m.id = s.expense_id
+                                      WHERE m.case_id = c.id) THEN '核銷中'
+                        WHEN EXISTS (SELECT 1 FROM expense_masters m WHERE m.case_id = c.id)
+                          OR EXISTS (SELECT 1 FROM contracts k WHERE k.case_id = c.id) THEN '合約已簽、還沒請款'
+                        WHEN EXISTS (SELECT 1 FROM projects j WHERE j.case_id = c.id) THEN '專案進行中'
+                        ELSE '預算階段' END AS stage,
+                   (SELECT COALESCE(SUM(b.amount), 0) FROM budgets b WHERE b.case_id = c.id AND b.status = 'active') AS budget,
                    (SELECT COUNT(*) FROM reimbursement_forms f WHERE f.case_id = c.id AND f.status <> 'void') AS forms,
                    (SELECT COUNT(*) FROM reimbursement_forms f WHERE f.case_id = c.id AND f.status = 'submitted') AS open_forms
               FROM cases c
-             WHERE EXISTS (SELECT 1 FROM expense_masters m WHERE m.case_id = c.id){w}
+             WHERE (EXISTS (SELECT 1 FROM expense_masters m WHERE m.case_id = c.id)
+                    OR EXISTS (SELECT 1 FROM contracts k WHERE k.case_id = c.id)
+                    OR EXISTS (SELECT 1 FROM projects j WHERE j.case_id = c.id AND j.status = 'active')
+                    OR EXISTS (SELECT 1 FROM budgets b WHERE b.case_id = c.id AND b.status = 'active')){w}
              ORDER BY c.case_code""", tuple(p)).fetchall()
+        # 核銷中的案件再分一次：合約都請完款、每筆請款都交會計了＝「已全部交會計」（部門結案）
+        busy = [r["id"] for r in rows if r["stage"] == "核銷中"]
+        if busy:
+            sets = _settlements(conn, busy)
+            totals = {r["case_id"]: r["t"] for r in conn.execute(
+                f"SELECT m.case_id, SUM(COALESCE(k.amount, m.total_amount)) AS t FROM expense_masters m"
+                f" LEFT JOIN contracts k ON k.id = m.contract_id WHERE m.case_id IN ({_marks(busy)}) GROUP BY m.case_id",
+                tuple(busy))}
+            for r in rows:
+                mine = [x for x in sets if x["case_id"] == r["id"]]
+                if mine and all(x["sent"] >= x["claim_amount"] for x in mine)                         and sum(x["claim_amount"] for x in mine) >= (totals.get(r["id"]) or 0):
+                    r["stage"] = "已全部交會計"
+        return rows
 
 
 @_friendly_db_errors
 def case_overview(case_id: int) -> dict[str, Any]:
     with store.connect() as conn:
         c = _check_case(conn, case_id)
-        contracts = conn.execute("SELECT DISTINCT k.id, k.contract_code, k.contract_name, k.amount FROM expense_masters m"
-                                 " JOIN contracts k ON k.id = m.contract_id WHERE m.case_id = ? ORDER BY k.id",
-                                 (c["id"],)).fetchall()
+        contracts = [dict(k) for k in conn.execute(
+            "SELECT DISTINCT k.id, k.contract_code, k.contract_name, k.amount, k.end_date, k.end_reason, k.progress_note,"
+            " k.warranty_end_date, k.maintenance_end_date FROM expense_masters m"
+            " JOIN contracts k ON k.id = m.contract_id WHERE m.case_id = ? ORDER BY k.id", (c["id"],))]
+        for k in contracts:                     # 到期燈號沿用 V1 規則（紅已到期／黃 3 個月內／綠／灰不續約或整併／未設）
+            k["expiry_light"] = store.contract_expiry_light(k["end_date"], k["end_reason"])
+            k["expiry_label"] = store.CONTRACT_LIGHT_LABEL[k["expiry_light"]]
+            k["needs_note"] = store.contract_needs_progress_note(k)
         expenses = conn.execute("SELECT id, expense_name, total_amount, contract_id FROM expense_masters WHERE case_id = ?",
                                 (c["id"],)).fetchall()
         schedules = conn.execute("""
@@ -161,7 +189,13 @@ def case_overview(case_id: int) -> dict[str, Any]:
         no_contract = sum(int(e["total_amount"] or 0) for e in expenses if not e["contract_id"])
         total = contract_total + no_contract
         claimed = sum(s["claim_amount"] for s in sets)
-        return {"case": c, "contract": contracts[0] if contracts else None, "contracts": contracts,
+        budgets = [dict(b) for b in conn.execute("SELECT id, budget_code, category, fiscal_year, amount FROM budgets"
+                                                 " WHERE case_id = ? AND status = 'active' ORDER BY id", (case_id,))]
+        projects = [dict(j) for j in conn.execute("SELECT id, project_code, project_name, progress, start_date, end_date FROM projects"
+                                                  " WHERE case_id = ? AND status = 'active' ORDER BY id", (case_id,))]
+        return {"case": c, "contract": contracts[0] if contracts else None, "contracts": contracts, "budgets": budgets,
+                "projects": [{**j, "light": store.wbs_auto_rag(j["progress"] or 0, j["start_date"], j["end_date"])}
+                             for j in projects],
                 "expenses": expenses, "periods": periods, "forms": forms,
                 "kpi": {"contract_total": total, "claimed": claimed, "unclaimed": max(total - claimed, 0),
                         "sent": sum(s["sent"] for s in sets), "in_progress": sum(s["in_progress"] for s in sets),

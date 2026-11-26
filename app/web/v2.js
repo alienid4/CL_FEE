@@ -135,25 +135,49 @@
     const cases = (await run(() => get("/api/v2/cases"))) || [];
     const rows = numbered(cases, "K");
     const cols = [NO, { k: "case_code", label: "案號", html: (r) => link("open-case", `data-id="${esc(r.id)}"`, esc(r.case_code)) },
-      { k: "title", label: "案名" }, { k: "owner", label: "承辦" }, { k: "forms", label: "申請單", num: true },
+      { k: "title", label: "案名" }, { k: "stage", label: "目前階段" },
+      { k: "budget", label: "預算", num: true, html: (r) => (r.budget ? money(r.budget) : "—") },
+      { k: "owner", label: "承辦" }, { k: "forms", label: "申請單", num: true },
       { k: "open_forms", label: "交件中", num: true }];
     const demo = canEdit() && V2.me.role === "manager_assistant" ? `<button type="button" class="v2-btn" data-act="demo-load">載入示範資料</button>` : "";
-    return `<p class="v2-crumb">費用核銷（試用）</p><section class="v2-card"><div class="v2-head"><h2>有費用資料的案件（點案號進去）</h2>${demo}</div>
+    return `<p class="v2-crumb">費用核銷（試用）</p><section class="v2-card"><div class="v2-head"><h2>案件（預算 → 專案 → 合約 → 核銷，點案號進去）</h2>${demo}</div>
       ${cases.length ? table("cases", cols, rows, "", "案件清單") : `<div class="v2-empty"><span>目前沒有可核銷的案件。</span><span class="v2-note">先在 V1「費用」建立費用與請款${demo ? "；或按「載入示範資料」看一個完整案例" : ""}。</span></div>`}</section>`;
   }
 
   function caseHeader() {
     const o = V2.ov, c = o.case;
     const open = o.forms.filter((f) => f.status === "submitted").length;
-    const kTxt = o.contracts.length ? o.contracts.map((k) => `${esc(k.contract_code)}（${money(k.amount)}）`).join("、") : "無合約";
+    const LIGHT = { red: "#c0392b", yellow: "#b7791f", green: "#2f855a", gray: "#718096", none: "#718096" };
+    const dateNote = (label, d) => {
+      if (!d) return "";
+      const t0 = new Date(); t0.setHours(0, 0, 0, 0);            // 本地日期（台北），不用 UTC，免得早上 8 點前少算一天
+      const days = Math.round((new Date(`${String(d).slice(0, 10)}T00:00:00`) - t0) / 86400000);
+      return `・${label} ${esc(d)}${days < 0 ? `<b style="color:${LIGHT.red}">（已過期 ${-days} 天）</b>` : days <= 30 ? `<b style="color:${LIGHT.yellow}">（剩 ${days} 天）</b>` : ""}`;
+    };
+    const PLIGHT = { red: ["已延遲", "red"], yellow: ["有延遲風險", "yellow"], green: ["如期", "green"], gray: ["已完成", "gray"], white: ["未開始", "gray"] };
+    const kTxt = o.contracts.length ? o.contracts.map((k) => `${esc(k.contract_code)}（${money(k.amount)}）`
+      + ` <b style="color:${LIGHT[k.expiry_light] || "inherit"}" title="${esc(k.progress_note || "")}">● ${esc(k.expiry_label || "")}${k.end_date ? " " + esc(k.end_date) : ""}</b>`
+      + (k.needs_note ? `<b style="color:${LIGHT.red}">（到期追蹤未完成：還沒寫處理進度）</b>` : k.progress_note && ["red", "yellow"].includes(k.expiry_light) ? `（進度：${esc(k.progress_note)}）` : "")
+      + dateNote("保固到", k.warranty_end_date) + dateNote("維護到", k.maintenance_end_date)).join("、") : "無合約";
     const used = o.kpi.contract_total ? Math.round(o.kpi.claimed * 100 / o.kpi.contract_total) : null;
     const usage = used === null ? "" : `　｜　合約已請款 <b style="color:${used > 100 ? "var(--v2-err)" : "inherit"}">${used}%</b>${used > 100 ? "（超過合約金額）" : ""}`;
+    const bTot = (o.budgets || []).reduce((t, b) => t + (b.amount || 0), 0);
+    const bUsed = bTot ? Math.round(o.kpi.claimed * 100 / bTot) : null;
+    const bTxt = !(o.budgets || []).length ? "預算 未掛（V1 預算沒有連到這個案件）"
+      : `預算 ${o.budgets.map((b) => `${esc(b.budget_code)}（${esc(b.fiscal_year)} 年度 ${money(b.amount)}）`).join("、")}・已請款用掉 <b style="color:${bUsed > 100 ? "var(--v2-err)" : "inherit"}">${bUsed}%</b>${bUsed > 100 ? "（超過預算）" : ""}`;
+    // 流程從哪裡開始、走到哪：預算 → 專案 → 合約 → 請款 → 交會計（有就打勾；專案不是每案都有，沒有標「略過」）
+    const hasB = (o.budgets || []).length > 0, hasP = (o.projects || []).length > 0, hasK = o.contracts.length > 0 || o.expenses.length > 0;
+    const steps = [["預算", hasB], ["專案", hasP, !hasP && hasK], ["合約", hasK], ["請款", o.kpi.claimed > 0], ["交會計", o.kpi.sent > 0]];
+    const nextStep = !hasB ? "到 V1 掛預算" : !hasK ? (hasP ? "專案進行中，簽約後到 V1 建合約與費用" : "到 V1 立專案或直接建合約")
+      : !(o.kpi.claimed > 0) ? "等廠商請款，到 V1 費用登錄請款" : "";
+    const flow = `<div class="v2-sub" aria-label="流程進度">流程：${steps.map(([l, done, skip]) =>
+      `<span style="white-space:nowrap;${done ? "font-weight:600" : "color:var(--v2-mute)"}">${done ? "✔" : skip ? "－" : "□"} ${l}${skip ? "（略過）" : ""}</span>`).join(" → ")}${nextStep ? `　｜　下一步：<b>${nextStep}</b>` : ""}${c.due_date ? "　｜　案件預計完成" + dateNote("", c.due_date).slice(1) : ""}</div>`;
     const tabs = [["overview", "總覽", ""], ["allocation", "請款與分攤", ""],
       ["form", "申請單", `<small style="color:var(--v2-mute)">${o.forms.filter((f) => f.status !== "void").length}</small>`],
       ["delivery", "交件包", open ? `<small>交件中 ${open}</small>` : ""]];
     return `<nav class="v2-crumb" aria-label="目前位置"><button type="button" data-act="case-list">費用核銷（試用）</button> › ${esc(c.case_code)} ${esc(c.title)}</nav>
       <header class="v2-card" style="padding:12px 20px"><div class="v2-head"><div><h1>${esc(c.case_code)} ${esc(c.title)}</h1>
-      <div class="v2-sub">承辦 ${esc(c.owner || "—")}　｜　合約 ${kTxt}　｜　費用 ${o.expenses.map((e) => esc(e.expense_name)).join("、") || "—"}${usage}</div></div></div></header>
+      ${flow}<div class="v2-sub">${bTxt}${(o.projects || []).length ? `　｜　專案 ${o.projects.map((j) => `${esc(j.project_code)}（進度 ${Math.round(j.progress || 0)}%${j.light && PLIGHT[j.light] ? `・<b style="color:${LIGHT[PLIGHT[j.light][1]]}">${PLIGHT[j.light][0]}</b>` : ""}）${(j.progress || 0) < 100 ? dateNote("完成日", j.end_date) : ""}`).join("、")}` : ""}</div><div class="v2-sub">承辦 ${esc(c.owner || "—")}　｜　合約 ${kTxt}　｜　費用 ${o.expenses.map((e) => esc(e.expense_name)).join("、") || "—"}${usage}</div></div></div></header>
       <div class="v2-tabs" role="tablist" aria-label="案件分頁">${tabs.map(([k2, l, extra]) => `<button type="button" role="tab" aria-selected="${V2.tab === k2}" data-act="tab" data-tab="${k2}">${l} ${extra}</button>`).join("")}
       <button type="button" role="tab" aria-selected="false" data-act="v1-cases">文件與紀錄（V1）</button></div>`;
   }
