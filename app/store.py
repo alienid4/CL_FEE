@@ -639,6 +639,11 @@ STATUS_VALUES: dict[str, dict[str, set[str]]] = {
     },
 }
 
+# V2 助理試用版的新表狀態字典（定義在 v2_schema.py，這裡併入共用驗證）
+from app.v2_schema import V2_STATUS_VALUES, create_v2_tables  # noqa: E402
+
+STATUS_VALUES.update(V2_STATUS_VALUES)
+
 
 def dict_row(cursor: sqlite3.Cursor, row: sqlite3.Row) -> dict[str, Any]:
     return {column[0]: row[index] for index, column in enumerate(cursor.description)}
@@ -661,6 +666,7 @@ def connect() -> Iterator[sqlite3.Connection]:
 def initialize_database() -> None:
     with connect() as conn:
         conn.executescript(SCHEMA)
+        create_v2_tables(conn)   # V2 試用版 8 張新表：只新增、不改既有表
         ensure_column(conn, "documents", "status", "TEXT NOT NULL DEFAULT 'active'")
         ensure_column(conn, "audit_logs", "actor", "TEXT NOT NULL DEFAULT 'local-dev'")
         ensure_column(conn, "cases", "note", "TEXT NOT NULL DEFAULT ''")

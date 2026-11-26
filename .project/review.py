@@ -1,226 +1,168 @@
 #!/usr/bin/env python3
-"""C1 覆蓋層 — 可攜式多 agent 審查（跨工具、跨模型）。
-
-不綁任何 IDE / agent 工具：純 Python 標準庫，直接呼叫 LLM API。
-在 Claude 用、回 Codex 用、cron 排程用，都是同一支 `python .project/review.py`。
-
-- 真獨立：每個審查視角是一次「全新 context」的 API 呼叫，彼此看不到對方推理。
-- 對抗性驗證：每個發現再開一次獨立呼叫，預設「不成立，除非證明得了」。
-- 程式彙總：由本腳本用死板規則決定留哪些，不讓模型互相打分。
-- 產出住在 repo（REVIEW_REPORT.md / .project/review_findings.json），跨工具、永久。
-
-用法：
-    set ANTHROPIC_API_KEY=...             (或 OPENAI_API_KEY)
-    python .project/review.py             # 真的審查（會呼叫 API、計費到你的 key）
-    python .project/review.py --dry-run   # 只組 prompt、不呼叫 API、不花錢
-
-環境變數：
-    REVIEW_PROVIDER = anthropic | openai   (預設 anthropic；回 Codex 就設 openai)
-    REVIEW_MODEL    = 覆寫模型 id
-    REVIEW_TARGET   = 要審的資料夾（預設 app）
-"""
+# C1 對抗式審查 (5.0) — 用「另一個乾淨 context 的 AI」試著推翻這次改動。
+# 定位：checks.py 是機器關卡（git/密鑰/測試），review.py 是獨立審查者（找 bug、安全、done_when 未達成）。
+# 建議 review_cmd 填「跟 exec_cmd 不同家」的引擎（Claude 寫 → Codex 審），跨引擎互驗最能抓盲點。
+#
+# 用法：
+#   python .project/review.py --staged        --desc "..." --done-when "..."   # 審 staged 改動（loop 自動用這個）
+#   python .project/review.py --last-commit   --desc "..." --done-when "..."   # 審最後一筆 commit
+#   python .project/review.py --worktree      --desc "..." --done-when "..."   # 審所有未 commit 改動
+# 判定：AI 輸出最後的「VERDICT: PASS」或「VERDICT: FAIL: <理由>」→ exit 0 / 1。
+# 沒填 review_cmd（也沒有舊欄位 agent_cmd）→ exit 3（skipped，不假裝 PASS）。
 from __future__ import annotations
 
 import argparse
 import json
-import os
-import re
+import shlex
+import subprocess
 import sys
-import urllib.request
-from concurrent.futures import ThreadPoolExecutor
+import time
 from pathlib import Path
 
 try:
-    sys.stdout.reconfigure(encoding="utf-8")  # Windows 主控台/管線預設非 utf-8，強制統一
+    sys.stdout.reconfigure(encoding="utf-8")
 except Exception:
     pass
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_MODEL = {"anthropic": "claude-sonnet-5", "openai": "gpt-4o"}
+PROJ = ROOT / ".project"
+CONFIG = PROJ / "loop_config.json"
+LOGS = PROJ / "logs"
+
+MAX_DIFF_CHARS = 60000  # 太大的 diff 截尾，避免塞爆 context
 
 
-def env(name: str, default: str | None = None) -> str | None:
-    v = os.environ.get(name)
-    return v if v not in (None, "") else default
-
-
-PROVIDER = (env("REVIEW_PROVIDER", "anthropic") or "anthropic").lower()
-MODEL = env("REVIEW_MODEL", DEFAULT_MODEL.get(PROVIDER, "claude-sonnet-5"))
-TARGET = env("REVIEW_TARGET", "app")
-
-
-# ---- 收集要審查的原始碼 ----
-def gather_sources(target: str, max_chars: int = 60000) -> tuple[str, list[str]]:
-    base = ROOT / target
-    files = [f for f in sorted(base.rglob("*.py")) if "__pycache__" not in f.parts] if base.exists() else []
-    chunks: list[str] = []
-    total = 0
-    used: list[str] = []
-    for f in files:
-        try:
-            txt = f.read_text(encoding="utf-8", errors="ignore")
-        except Exception:
-            continue
-        piece = f"\n===== FILE: {f.relative_to(ROOT).as_posix()} =====\n" + txt
-        if total + len(piece) > max_chars:
-            piece = piece[: max(0, max_chars - total)] + "\n...(截斷)...\n"
-        chunks.append(piece)
-        used.append(f.relative_to(ROOT).as_posix())
-        total += len(piece)
-        if total >= max_chars:
-            break
-    return "".join(chunks), used
-
-
-# ---- LLM 呼叫（provider 抽象，這是「跨工具」的關鍵）----
-def call_llm(system: str, user: str, model: str | None = None, max_tokens: int = 2000) -> str:
-    model = model or MODEL
-    if PROVIDER == "anthropic":
-        key = env("ANTHROPIC_API_KEY")
-        if not key:
-            raise RuntimeError("缺 ANTHROPIC_API_KEY")
-        body = {"model": model, "max_tokens": max_tokens, "system": system,
-                "messages": [{"role": "user", "content": user}]}
-        req = urllib.request.Request(
-            "https://api.anthropic.com/v1/messages",
-            data=json.dumps(body).encode("utf-8"),
-            headers={"content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01"},
-        )
-        with urllib.request.urlopen(req, timeout=120) as r:
-            data = json.loads(r.read())
-        return "".join(b.get("text", "") for b in data.get("content", []))
-    if PROVIDER == "openai":
-        key = env("OPENAI_API_KEY")
-        if not key:
-            raise RuntimeError("缺 OPENAI_API_KEY")
-        body = {"model": model, "max_tokens": max_tokens,
-                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
-        req = urllib.request.Request(
-            "https://api.openai.com/v1/chat/completions",
-            data=json.dumps(body).encode("utf-8"),
-            headers={"content-type": "application/json", "authorization": f"Bearer {key}"},
-        )
-        with urllib.request.urlopen(req, timeout=120) as r:
-            data = json.loads(r.read())
-        return data["choices"][0]["message"]["content"]
-    raise RuntimeError(f"未知 REVIEW_PROVIDER: {PROVIDER}（只支援 anthropic / openai）")
-
-
-def extract_json(text: str) -> dict | None:
-    text = re.sub(r"^```[a-zA-Z]*\n?", "", text.strip())
-    text = re.sub(r"```$", "", text.strip())
-    start = text.find("{")
-    if start < 0:
-        return None
-    depth = 0
-    for i in range(start, len(text)):
-        if text[i] == "{":
-            depth += 1
-        elif text[i] == "}":
-            depth -= 1
-            if depth == 0:
-                try:
-                    return json.loads(text[start:i + 1])
-                except Exception:
-                    return None
-    return None
-
-
-# ---- 三個獨立審查視角 ----
-LENSES = [
-    {"key": "security", "system": "你是獨立的資安審查員，只看使用者提供的原始碼，不臆測。",
-     "focus": "寫死密鑰/密碼、認證與 session/cookie 缺陷、權限繞過、注入、subprocess 命令執行風險。"},
-    {"key": "correctness", "system": "你是獨立的正確性審查員，只看使用者提供的原始碼。",
-     "focus": "錯誤處理漏洞、狀態轉換錯誤、邊界條件、會拋未捕捉例外的路徑、API 契約不一致。"},
-    {"key": "data-integrity", "system": "你是獨立的資料一致性審查員，只看使用者提供的原始碼。",
-     "focus": "暫存污染正式資料、稽核遺漏、回匯/更新覆蓋、金額/狀態驗證缺口、作廢 vs 刪除的破壞性。"},
-]
-
-FIND_INSTRUCT = (
-    '找出真實、可在程式碼指到 file:line 的問題。只輸出 JSON：\n'
-    '{"findings":[{"title":"","file":"","line":0,"severity":"high|medium|low","detail":"","failing_input":""}]}\n'
-    '沒有問題就回 {"findings":[]}。不要輸出 JSON 以外的任何字。'
-)
-VERIFY_SYSTEM = ("你是獨立的對抗性驗證員，之前沒看過任何人的推理。"
-                 "預設疑似問題『不成立』，除非你能在程式碼指出具體會出錯的輸入或執行路徑。")
-VERIFY_INSTRUCT = '只輸出 JSON：{"is_real":true/false,"reason":"","proposed_test":"pytest 測試名"}。不要其他字。'
-
-
-def find_worker(lens: dict, source: str) -> list[dict]:
+def load_cfg() -> dict:
     try:
-        raw = call_llm(lens["system"], f"{lens['focus']}\n\n{FIND_INSTRUCT}\n\n以下是要審查的原始碼：\n{source}")
-        data = extract_json(raw) or {"findings": []}
-        return [{**f, "lens": lens["key"]} for f in data.get("findings", [])]
-    except Exception as exc:
-        print(f"  [warn] finder {lens['key']} 失敗：{exc}")
-        return []
+        return json.loads(CONFIG.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
 
 
-def verify_worker(finding: dict, source: str) -> dict:
-    try:
-        user = f"疑似問題：{json.dumps(finding, ensure_ascii=False)}\n\n{VERIFY_INSTRUCT}\n\n相關原始碼：\n{source}"
-        return extract_json(call_llm(VERIFY_SYSTEM, user)) or {"is_real": False, "reason": "無法解析驗證回應", "proposed_test": ""}
-    except Exception as exc:
-        return {"is_real": False, "reason": f"驗證失敗：{exc}", "proposed_test": ""}
+def git(*args: str) -> str:
+    r = subprocess.run(["git", *args], cwd=ROOT, capture_output=True,
+                       encoding="utf-8", errors="replace")
+    return r.stdout
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--dry-run", action="store_true", help="只組 prompt、不呼叫 API、不花錢")
+def get_diff(mode: str) -> str:
+    if mode == "staged":
+        return git("diff", "--cached", "HEAD")
+    if mode == "last-commit":
+        return git("show", "--format=commit %h %s", "HEAD")
+    return git("diff", "HEAD")  # worktree：含 staged + unstaged（不含未追蹤新檔）
+
+
+def build_prompt(diff: str, desc: str, done_when: str) -> str:
+    truncated = ""
+    if len(diff) > MAX_DIFF_CHARS:
+        diff = diff[:MAX_DIFF_CHARS]
+        truncated = "\n（diff 過長已截斷，以上為前 60000 字元）"
+    return "\n".join([
+        "你是獨立的對抗式審查者。你唯一的任務是**試著推翻**下面這次程式改動——",
+        "不是幫它講好話。請專注找四類問題：",
+        "1. 正確性 bug（邏輯錯、邊界漏、會炸的路徑）",
+        "2. 安全問題（密鑰、注入、權限、危險操作）",
+        "3. 「完成的定義」其實沒達成（宣稱做到但 diff 裡看不到證據）",
+        "4. User 角度（假裝你是實際要用這個功能的人，不是寫這段程式的人）：",
+        "   規格都達成、測試都過，不代表好用——找「技術上對、但真人用起來會卡」的地方，",
+        "   例如：操作要點幾次才到、錯誤訊息看不懂、資訊藏太深要點好幾層才找到、",
+        "   跟這次切片『怎樣算對』的初衷（不只是字面條件）對不上。",
+        "",
+        f"這次切片要做的事：{desc or '（未提供）'}",
+        f"完成的定義（怎樣算對）：{done_when or '（未提供）'}",
+        "",
+        "=== DIFF 開始 ===",
+        diff or "（沒有任何改動——若切片宣稱有做事，這本身就是 FAIL）",
+        "=== DIFF 結束 ===" + truncated,
+        "",
+        "規則：",
+        "- 只讀不寫：不要修改任何檔案，只做審查。",
+        "- 有疑慮傾向 FAIL（寧可誤殺讓人再看一次，不可放過）。",
+        "- 最後一行必須是以下兩種格式之一（一定要是輸出的最後一行）：",
+        "  VERDICT: PASS",
+        "  VERDICT: FAIL: <一句話理由>",
+    ])
+
+
+def parse_verdict(output: str) -> tuple[str, str]:
+    """從輸出找最後一個 VERDICT 行。回傳 (pass|fail|unknown, 理由)"""
+    for line in reversed(output.strip().splitlines()):
+        s = line.strip().lstrip("#*-• ").strip()
+        if s.upper().startswith("VERDICT:"):
+            rest = s[len("VERDICT:"):].strip()
+            if rest.upper().startswith("PASS"):
+                return "pass", ""
+            if rest.upper().startswith("FAIL"):
+                return "fail", rest[4:].lstrip(": ").strip()
+    return "unknown", "AI 輸出裡找不到 VERDICT 行"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="對抗式審查：獨立 AI 試著推翻這次改動")
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument("--staged", action="store_true", help="審 staged 改動（預設）")
+    g.add_argument("--last-commit", action="store_true", help="審最後一筆 commit")
+    g.add_argument("--worktree", action="store_true", help="審所有未 commit 改動")
+    ap.add_argument("--desc", default="", help="切片描述")
+    ap.add_argument("--done-when", default="", help="完成的定義")
     args = ap.parse_args()
 
-    source, files = gather_sources(TARGET)
-    print(f"[C1 review] provider={PROVIDER} model={MODEL} target={TARGET} 檔案={len(files)} 字元={len(source)}")
-    if not source:
-        print("沒有找到要審查的 .py 檔（檢查 REVIEW_TARGET）")
-        sys.exit(1)
+    mode = "last-commit" if args.last_commit else ("worktree" if args.worktree else "staged")
+    cfg = load_cfg()
+    cmd = (cfg.get("review_cmd") or cfg.get("agent_cmd") or "").strip()
+    if not cmd:
+        print("⚠ loop_config.json 沒填 review_cmd（也沒有舊欄位 agent_cmd），無法審查。")
+        print("VERDICT: SKIPPED")
+        return 3
 
-    if args.dry_run:
-        print("--- DRY RUN：不呼叫 API、不計費 ---")
-        print(f"會開 {len(LENSES)} 個獨立 finder（各自全新 context、互不相見）：")
-        for l in LENSES:
-            print(f"  · {l['key']}：{l['focus']}")
-        print("每個發現會再各開一個獨立 verifier 做對抗性驗證；通過的才留下。")
-        print("plumbing OK。設好 API key 後拿掉 --dry-run 即真的執行。")
-        return
+    diff = get_diff(mode)
+    prompt = build_prompt(diff, args.desc, args.done_when)
+    timeout_min = cfg.get("agent_timeout_minutes", 15)
 
-    with ThreadPoolExecutor(max_workers=3) as ex:
-        found = list(ex.map(lambda l: find_worker(l, source), LENSES))
+    print(f"審查模式：{mode}｜引擎：{cmd.split()[0]}｜上限 {timeout_min} 分")
+    try:
+        r = subprocess.run(shlex.split(cmd), cwd=ROOT, input=prompt,
+                           capture_output=True, encoding="utf-8", errors="replace",
+                           timeout=timeout_min * 60)
+        output = (r.stdout or "") + (("\n[stderr]\n" + r.stderr) if r.stderr and r.stderr.strip() else "")
+        agent_failed = r.returncode != 0
+    except subprocess.TimeoutExpired:
+        output = "（審查引擎逾時）"
+        agent_failed = True
 
-    rank = {"high": 0, "medium": 1, "low": 2}
-    seen: set[str] = set()
-    all_f: list[dict] = []
-    for lst in found:
-        for f in lst:
-            k = f"{f.get('file', '').lower()}::{f.get('title', '').lower()[:40]}"
-            if k in seen:
-                continue
-            seen.add(k)
-            all_f.append(f)
-    all_f.sort(key=lambda f: rank.get(f.get("severity"), 3))
-    shortlist = all_f[:10]
-    print(f"[Find] 3 視角共 {len(all_f)} 項，取前 {len(shortlist)} 送對抗性驗證")
+    # 留檔
+    LOGS.mkdir(parents=True, exist_ok=True)
+    gi = LOGS / ".gitignore"
+    if not gi.exists():
+        gi.write_text("*\n", encoding="utf-8")
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    (LOGS / f"review_{stamp}.md").write_text(
+        f"# review（{mode}）\n\n## Prompt\n```\n{prompt}\n```\n\n## 輸出\n```\n{output.strip()[-12000:]}\n```\n",
+        encoding="utf-8")
 
-    with ThreadPoolExecutor(max_workers=4) as ex:
-        verdicts = list(ex.map(lambda f: verify_worker(f, source), shortlist))
+    verdict, reason = parse_verdict(output)
+    # 統計留檔（5.04）：每次審查一行，snapshot.py 據此算「推翻率」，判斷這層把關還值不值得留。
+    # 放 logs/ 而不是被追蹤的檔案：loop 在 FAIL 時會還原工作區，被追蹤的檔案會把 FAIL 紀錄一起還原掉。
+    kind = "error" if (agent_failed and verdict == "unknown") else verdict
+    with (LOGS / "review_history.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"time": stamp, "mode": mode, "verdict": kind,
+                            "desc": args.desc[:200], "reason": reason[:300]},
+                           ensure_ascii=False) + "\n")
 
-    confirmed = [{**f, "reason": v.get("reason", ""), "proposed_test": v.get("proposed_test", "")}
-                 for f, v in zip(shortlist, verdicts) if v.get("is_real")]
-    print(f"[Verify] {len(shortlist)} 送驗，{len(confirmed)} 通過對抗性驗證")
-
-    (ROOT / ".project" / "review_findings.json").write_text(
-        json.dumps({"confirmed": confirmed}, ensure_ascii=False, indent=2), encoding="utf-8")
-    lines = ["# C1 多 agent 審查報告（可攜式）", "",
-             f"- provider / model：{PROVIDER} / {MODEL}",
-             f"- 確認問題：{len(confirmed)} 項", "",
-             "| 嚴重度 | 視角 | 問題 | 檔案:行 | 建議測試 |", "|---|---|---|---|---|"]
-    for c in confirmed:
-        lines.append(f"| {c.get('severity', '')} | {c.get('lens', '')} | {c.get('title', '')} | "
-                     f"{c.get('file', '')}:{c.get('line', '')} | `{c.get('proposed_test', '')}` |")
-    (ROOT / "REVIEW_REPORT.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print("已寫出 REVIEW_REPORT.md 與 .project/review_findings.json")
-    print("下一步：把 proposed_test 落成 tests/，讓發現變成永久、跨工具的測試。")
+    if agent_failed and verdict == "unknown":
+        print("VERDICT: FAIL: 審查引擎執行失敗/逾時，無法取得判定")
+        return 1
+    if verdict == "pass":
+        print("VERDICT: PASS")
+        return 0
+    if verdict == "fail":
+        print(f"VERDICT: FAIL: {reason}")
+        return 1
+    # unknown：審查者沒照格式回，視同沒過（寧可誤殺）
+    print(f"VERDICT: FAIL: {reason}")
+    return 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

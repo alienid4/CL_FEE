@@ -10,6 +10,7 @@ end_date 欄位永遠是「現在的結束日」，歷史另存一張表。本�
   - 展延會寫進稽核軌跡、也會反映到專案彙總
 """
 import os
+from datetime import date, timedelta
 
 from fastapi.testclient import TestClient
 
@@ -32,21 +33,23 @@ def _item(client, **kw):
 
 
 def test_extension_updates_end_date_and_keeps_history(tmp_path):
+    # 新結束日一律用「今天往後 90 天」：原本寫死 2026-09-30，日子一過就變成已延遲、測試自己壞掉
+    future = (date.today() + timedelta(days=90)).isoformat()
     with _client(tmp_path) as client:
         p, it = _item(client, start_date="2026-07-01", end_date="2026-07-10", risk_note="廠商延遲")
         assert it["rag"] == "red"          # 已過完成日還沒做完
         r = client.post(f"/api/project-items/{it['id']}/extensions", json={
-            "new_end_date": "2026-09-30", "reason": "廠商延遲交貨"})
+            "new_end_date": future, "reason": "廠商延遲交貨"})
         assert r.status_code == 201, r.text
         history = r.json()["data"]
         assert len(history) == 1
         assert history[0]["old_end_date"] == "2026-07-10"
-        assert history[0]["new_end_date"] == "2026-09-30"
+        assert history[0]["new_end_date"] == future
         assert history[0]["reason"] == "廠商延遲交貨"
         assert history[0]["created_by"] == "ap02"
 
         after = client.get(f"/api/projects/{p['id']}/items").json()["data"][0]
-        assert after["end_date"] == "2026-09-30"   # 現值已更新
+        assert after["end_date"] == future         # 現值已更新
         assert after["rag"] != "red"               # 展延到未來日期，燈號跟著重判，不再是已延遲
 
 

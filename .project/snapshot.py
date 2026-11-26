@@ -51,6 +51,25 @@ lines.append("|---|---|---|---|")
 for d in data.get("decisions", []):
     lines.append(f"| {d.get('id', '')} | {d.get('choice', '')} | {d.get('status', '')} | {d.get('note', '')} |")
 lines.append("")
+
+# 對抗式審查統計（5.04）：推翻率長期接近 0 → 這層把關可能只是在確認已經對的東西，可考慮只審 high-risk
+reviews = []
+try:
+    for ln in (ROOT / ".project" / "logs" / "review_history.jsonl").read_text(encoding="utf-8").splitlines():
+        if ln.strip():
+            reviews.append(json.loads(ln))
+except Exception:
+    pass
+lines.append("## 對抗式審查統計（本機 .project/logs/review_history.jsonl）")
+lines.append("")
+if reviews:
+    n = len(reviews)
+    fails = sum(1 for r in reviews if r.get("verdict") in ("fail", "unknown"))
+    errs = sum(1 for r in reviews if r.get("verdict") == "error")
+    lines.append(f"- 共審查 {n} 次：推翻 {fails} 次（{fails * 100 // n}%）、引擎出錯 {errs} 次")
+else:
+    lines.append("- 尚無審查紀錄")
+lines.append("")
 lines.append("## 最近 10 筆 commit")
 lines.append("")
 lines.append("```")
