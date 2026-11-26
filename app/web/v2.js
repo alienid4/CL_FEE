@@ -355,7 +355,7 @@
       b.push(`<button type="button" class="v2-btn primary" data-act="tab" data-tab="delivery" data-form="${esc(f.id)}">前往交件包</button>`);
       if (reviewer() && canEdit()) b.push(`<button type="button" class="v2-btn" data-act="form-return" data-id="${esc(f.id)}">退回補件…</button>`);
     }
-    const mgr = reviewer() && canEdit();
+    const mgr = canEdit() && V2.me && ["group_leader", "department_head"].includes(V2.me.role);   // 已交會計的單只有組長、部長能作廢或更正
     if (canEdit() && (["submitted", "returned"].includes(f.status) || (f.status === "sent_to_accounting" && mgr))) b.push(`<button type="button" class="v2-btn" data-act="form-replace" data-id="${esc(f.id)}">開更正單…</button>`);
     if (canEdit() && f.status !== "void" && (f.status !== "sent_to_accounting" || mgr)) b.push(`<button type="button" class="v2-btn" data-act="form-void" data-id="${esc(f.id)}">作廢…</button>`);
     if (["submitted", "sent_to_accounting"].includes(f.status)) b.push(`<button type="button" class="v2-btn" data-act="export" data-id="${esc(f.id)}">匯出原格式 Excel（申請單＋分攤表）</button>`);

@@ -5,7 +5,8 @@
 
 角色（2026-11-26 開發者暫定，可推翻；V1 本來就把主管與助理放在同一個角色 manager_assistant）：
 - 承辦（handler）：建申請單、改自己的草稿與退回單、送出；不能交會計、退回、管分攤批次。
-- 主管／助理／組長／部長（V1 REVIEWER_ROLES）：上面全部，加上交會計、退回、分攤批次、作廢或更正已交會計的單。
+- 主管／助理／組長／部長（V1 REVIEWER_ROLES）：上面全部，加上交會計、退回、分攤批次。
+- 已交會計的單作廢或更正：只限組長、部長（VOID_SENT_ROLES）。
 - 系統管理員（admin）：不碰業務資料的審核動作。
 """
 from __future__ import annotations
@@ -26,6 +27,8 @@ from app import v2_views as vw
 from app import v2_reimbursement as rm
 
 REVIEWER_ROLES = ("manager_assistant", "group_leader", "department_head")   # 比照 V1，不含 admin
+# 已交會計的單要作廢或更正：只限組長、部長（內控分權：助理交會計，不自己撤回；契約 4.2，2026-11-26 從嚴）
+VOID_SENT_ROLES = ("group_leader", "department_head")
 MAX_ID = 2 ** 63 - 1
 
 
@@ -280,14 +283,14 @@ def register_v2_routes(app: FastAPI) -> None:
     def v2_void_form(form_id: int, p: ReasonIn) -> dict[str, Any]:
         _no_admin()
         _check_path_id(form_id)
-        return _call(rm.void, form_id, _actor(), p.reason, is_manager=_role() in REVIEWER_ROLES)
+        return _call(rm.void, form_id, _actor(), p.reason, is_manager=_role() in VOID_SENT_ROLES)
 
     @app.post("/api/v2/forms/{form_id}/replace", status_code=201)
     def v2_replace(form_id: int, p: ReplaceIn) -> dict[str, Any]:
         _no_admin()
         _check_path_id(form_id)
         return _call(rm.create_replacement, form_id, p.header, p.lines, p.payees, _actor(), p.reason,
-                     is_manager=_role() in REVIEWER_ROLES)
+                     is_manager=_role() in VOID_SENT_ROLES)
 
     @app.get("/api/v2/forms/{form_id}/dept-amounts")
     def v2_dept_amounts(form_id: int) -> dict[str, Any]:

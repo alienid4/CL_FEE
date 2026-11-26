@@ -207,7 +207,7 @@ def test_void_requires_reason_and_accounting_needs_manager(env):
         env.void(f["id"], "ap04", "")
     env.submit(f["id"], "ap04")
     ready(f["id"]); env.mark_sent(f["id"], "ap04")     # S6 會加交件包檢查；這裡先測狀態
-    with pytest.raises(env.ReimbursementError, match="主管"):
+    with pytest.raises(env.ReimbursementError, match="部長"):
         env.void(f["id"], "ap04", "寄錯")
     env.void(f["id"], "ap02", "寄錯", is_manager=True)
     assert env.get_form(f["id"])["status"] == "void"

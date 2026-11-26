@@ -80,7 +80,9 @@ def test_assistant_full_flow(make_client):
     assert c.post(f"/api/v2/forms/{fid}/send").status_code == 422          # 交件包還沒整理
     ready(c, fid)
     assert c.post(f"/api/v2/forms/{fid}/send").json()["data"]["status"] == "sent_to_accounting"
-    assert c.post(f"/api/v2/forms/{fid}/void", json={"reason": "寄錯"}).json()["data"]["status"] == "void"
+    assert c.post(f"/api/v2/forms/{fid}/void", json={"reason": "寄錯"}).status_code == 403   # 助理不能撤回已交會計
+    boss = make_client("ap06")                                                                  # 部長可以
+    assert boss.post(f"/api/v2/forms/{fid}/void", json={"reason": "寄錯"}).json()["data"]["status"] == "void"
     assert [x["id"] for x in c.get("/api/v2/forms?case_id=74").json()["data"]] == [fid]
     assert c.get(f"/api/v2/batches/{bid}/impact").json()["data"]["forms"] == []
 
@@ -119,7 +121,7 @@ def test_case14_handler_sees_only_own_cases(make_client):
     ready(admin_side, fid)
     assert admin_side.post(f"/api/v2/forms/{fid}/send").status_code == 200
     r = h.post(f"/api/v2/forms/{fid}/void", json={"reason": "錯"})
-    assert r.status_code == 403 and "主管" in r.json()["detail"]                              # 已交會計只有主管能作廢
+    assert r.status_code == 403 and "部長" in r.json()["detail"]                              # 已交會計只有主管能作廢
 
 
 def test_cio_is_read_only(make_client):

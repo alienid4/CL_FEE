@@ -643,7 +643,7 @@ def _void(conn, form_id: int, actor: str, reason: str, is_manager: bool) -> None
     if before["status"] == "void":
         raise ReimbursementError("申請單已經作廢")
     if before["status"] == "sent_to_accounting" and not is_manager:
-        raise ReimbursementError("已交會計的申請單只有主管能作廢", http_status=403)
+        raise ReimbursementError("已交會計的申請單只有組長或部長能作廢或更正", http_status=403)
     conn.execute("UPDATE reimbursement_forms SET status = 'void', voided_by = ?, voided_at = ?, void_reason = ?"
                  " WHERE id = ?", (actor, now_tpe(), str(reason).strip(), form_id))
     _audit(conn, form_id, "void", before, actor)
