@@ -279,6 +279,7 @@ def department_summary(year: str = "") -> dict[str, Any]:
         sets = [s for s in _settlements(conn, ids) if not year or (s["settle_month"] or "").startswith(year)]
         kpi = {"claimed": sum(s["claim_amount"] for s in sets), "sent": sum(s["sent"] for s in sets),
                "in_progress": sum(s["in_progress"] for s in sets), "unallocated": sum(s["free"] for s in sets)}
+        year_cases = {s["case_id"] for s in sets}
         dept: dict[Any, dict[str, Any]] = {}
         returned = self_checked = 0
         attention: list[dict[str, Any]] = []
@@ -309,6 +310,8 @@ def department_summary(year: str = "") -> dict[str, Any]:
                                   f" FROM expense_settlements s JOIN expense_masters m ON m.id = s.expense_id"
                                   f" JOIN contracts k ON k.id = m.contract_id WHERE m.case_id IN ({m})"
                                   f" GROUP BY m.case_id, k.id HAVING k.amount > 0 AND SUM(s.claim_amount) > k.amount", tuple(ids)):
+                if year and r["case_id"] not in year_cases:     # 選年度時只提醒當年有請款的案件
+                    continue
                 c = cases[r["case_id"]]
                 attention.append({"case_id": r["case_id"], "case": f"{c['case_code']} {c['title']}", "kind": "超過合約",
                                   "detail": f"合約 {r['contract_code']} {int(r['amount']):,}，已請款 {int(r['claimed']):,}", "days": None})
@@ -329,7 +332,7 @@ def department_summary(year: str = "") -> dict[str, Any]:
                 load[r["handler"] or "（未指定）"] = load.get(r["handler"] or "（未指定）", 0) + 1
         others.sort(key=lambda a: -(a["days"] or 0))
         attention = attention + others[:20]                 # 超過合約永遠在最前面、不會被截掉
-        n_cases = len({s["case_id"] for s in sets}) if year else len(ids)
+        n_cases = len(year_cases) if year else len(ids)
         return {"kpi": kpi, "cases": n_cases, "returned": returned, "self_checked": self_checked,
                 "departments": sorted(dept.values(), key=lambda d: -d["amount"]),
                 "attention": attention, "handlers": sorted(({"handler": k, "count": v} for k, v in load.items()),
