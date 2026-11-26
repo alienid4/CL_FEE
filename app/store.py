@@ -639,10 +639,9 @@ STATUS_VALUES: dict[str, dict[str, set[str]]] = {
     },
 }
 
-# V2 助理試用版的新表狀態字典（定義在 v2_schema.py，這裡併入共用驗證）
+# V2 助理試用版的新表狀態字典定義在 v2_schema.py；不併入 V1 的 STATUS_VALUES（保持與 allowed_fields 鍵集一致），
+# 由 validate_status_fields 兩邊都查（2026-11-26 裁判判定）。
 from app.v2_schema import V2_STATUS_VALUES, create_v2_tables  # noqa: E402
-
-STATUS_VALUES.update(V2_STATUS_VALUES)
 
 
 def dict_row(cursor: sqlite3.Cursor, row: sqlite3.Row) -> dict[str, Any]:
@@ -1659,7 +1658,8 @@ def allowed_fields() -> dict[str, set[str]]:
 
 
 def validate_status_fields(table: str, fields: dict[str, Any]) -> None:
-    for field, valid_values in STATUS_VALUES.get(table, {}).items():
+    rules = STATUS_VALUES.get(table) or V2_STATUS_VALUES.get(table, {})
+    for field, valid_values in rules.items():
         if field not in fields or fields[field] is None:
             continue
         value = str(fields[field])
