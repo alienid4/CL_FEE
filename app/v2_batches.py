@@ -340,85 +340,90 @@ _COMPARE = ("unit_master_id", "basis_value", "share_pct", "raw_amount", "compute
             "final_amount")
 
 
+def _lock(conn, batch_id: int, actor: str) -> dict[str, Any]:
+    """在呼叫端的交易內鎖定（匯入原檔時跟建申請單同一個交易）。"""
+    before = _get(conn, batch_id)
+    if before["status"] != "draft":
+        raise BatchError(f"分攤批次{_st(before['status'])}，只有草稿能鎖定")
+    if not before["items"]:
+        raise BatchError("分攤批次沒有涵蓋任何請款，不能鎖定")
+    old_id = before["replaces_batch_id"]
+    old = None
+    if old_id is not None:
+        old = _row(conn, old_id)
+        if old["case_id"] != before["case_id"] or old["expense_id"] != before["expense_id"]:
+            raise BatchError("要取代的舊版不是同一個案件、同一筆費用，不能取代")
+        if old["status"] != "locked":
+            raise BatchError(f"要取代的舊版{_st(old['status'])}，不能取代")
+        blocking = _holding_forms(conn, old_id)
+        if blocking:
+            raise BatchError("舊版" + _blocking_message(blocking, "取代"))
+    # 重算一次，存著的分攤明細必須跟現在算的完全一致（防止有人直接改資料庫）
+    units = [{"unit_master_id": ln["unit_master_id"], "basis_value": ln["basis_value"]} for ln in before["lines"]]
+    calc_basis = "ratio" if before["basis_type"] == "category" else before["basis_type"]
+    norm_items = _check_items(conn, before["case_id"], before["expense_id"],
+                              [{"settlement_id": i["settlement_id"], "covered_amount": i["covered_amount"]}
+                               for i in before["items"]])
+    total = sum(x["covered_amount"] for x in norm_items)
+    if total != before["original_amount"]:
+        raise BatchError(f"涵蓋總額 {total:,} 跟分攤原額 {before['original_amount']:,} 不一致")
+    _, unit_list = _resolve_units(conn, calc_basis, units, "")
+    result = allocate(total, unit_list, calc_basis, rounding_rule=before["rounding_rule"],
+                      designated_unit_id=before["designated_unit_id"])
+    stored = [[str(ln[k]) for k in _COMPARE] for ln in before["lines"]]
+    fresh = [[str(ln[k]) for k in _COMPARE] for ln in result["lines"]]
+    if stored != fresh:
+        raise BatchError("分攤明細跟重新計算的結果不一致，請重新編輯後再鎖定")
+    exclude = [batch_id] + ([old_id] if old_id is not None else [])
+    marks = ",".join("?" * len(exclude))
+    hmarks = ",".join("?" * len(HOLDING_STATUSES))
+    for it in norm_items:
+        other = int(_one(conn, f"SELECT COALESCE(SUM(i.covered_amount), 0) AS s FROM allocation_batch_items i"
+                               f" JOIN allocation_batches b ON b.id = i.batch_id WHERE i.settlement_id = ?"
+                               f" AND b.status = 'locked' AND b.id NOT IN ({marks})",
+                         (it["settlement_id"], *exclude))["s"])
+        dept_used = int(_one(conn, f"SELECT COALESCE(SUM(l.amount), 0) AS s FROM reimbursement_lines l"
+                                   f" JOIN reimbursement_forms f ON f.id = l.form_id WHERE l.settlement_id = ?"
+                                   f" AND l.allocation_batch_id IS NULL AND f.status IN ({hmarks})",
+                             (it["settlement_id"], *HOLDING_STATUSES))["s"])
+        if other + dept_used + it["covered_amount"] > it["claim_amount"]:
+            inv = it["invoice_no"] or it["settlement_id"]
+            raise BatchError(
+                f"請款 {inv} 已經被其他分攤批次覆蓋 {other:,} 元、直接掛部門核銷 {dept_used:,} 元，"
+                f"這個批次再覆蓋 {it['covered_amount']:,} 元會超過請款 {it['claim_amount']:,} 元")
+    # 單位字面以鎖定當下為準，明細跟快照一致
+    for ln in result["lines"]:
+        conn.execute("UPDATE allocation_lines SET unit_code = ?, unit_name = ? WHERE batch_id = ? AND unit_master_id = ?",
+                     (ln["unit_code"], ln["unit_name"], batch_id, ln["unit_master_id"]))
+    ts = now_tpe()
+    snapshot = {"batch_no": before["batch_no"], "case_id": before["case_id"], "expense_id": before["expense_id"],
+                "replaces_batch_id": old_id, "original_amount": total, "basis_type": before["basis_type"],
+                "basis_category": before["basis_category"], "basis_version": before["basis_version"],
+                "basis_date": before["basis_date"], "period_label": before["period_label"],
+                "note": before["note"], "rounding_rule": before["rounding_rule"],
+                "designated_unit_id": before["designated_unit_id"], "basis_sum": str(result["basis_sum"]),
+                "ratio_gap": str(result["ratio_gap"]), "diff": result["diff"],
+                "items": [{"settlement_id": i["settlement_id"], "schedule_id": i["schedule_id"],
+                           "invoice_no": i["invoice_no"], "claim_amount": i["claim_amount"],
+                           "covered_amount": i["covered_amount"]} for i in norm_items],
+                "lines": [{k: (str(v) if k in ("basis_value", "share_pct", "raw_amount") else v)
+                           for k, v in ln.items()} for ln in result["lines"]],
+                "locked_by": actor, "locked_at": ts}
+    if old is not None:
+        old_full = _get(conn, old_id)
+        conn.execute("UPDATE allocation_batches SET status = 'superseded' WHERE id = ?", (old_id,))
+        _audit(conn, old_id, "supersede", old_full, actor)
+    conn.execute("UPDATE allocation_batches SET status = 'locked', locked_by = ?, locked_at = ?, snapshot_json = ?"
+                 " WHERE id = ?", (actor, ts, json.dumps(snapshot, ensure_ascii=False), batch_id))
+    _audit(conn, batch_id, "lock", before, actor)
+    return _get(conn, batch_id)
+
+
 @_friendly
 def lock(batch_id: int, actor: str) -> dict[str, Any]:
     with store.connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        before = _get(conn, batch_id)
-        if before["status"] != "draft":
-            raise BatchError(f"分攤批次{_st(before['status'])}，只有草稿能鎖定")
-        if not before["items"]:
-            raise BatchError("分攤批次沒有涵蓋任何請款，不能鎖定")
-        old_id = before["replaces_batch_id"]
-        old = None
-        if old_id is not None:
-            old = _row(conn, old_id)
-            if old["case_id"] != before["case_id"] or old["expense_id"] != before["expense_id"]:
-                raise BatchError("要取代的舊版不是同一個案件、同一筆費用，不能取代")
-            if old["status"] != "locked":
-                raise BatchError(f"要取代的舊版{_st(old['status'])}，不能取代")
-            blocking = _holding_forms(conn, old_id)
-            if blocking:
-                raise BatchError("舊版" + _blocking_message(blocking, "取代"))
-        # 重算一次，存著的分攤明細必須跟現在算的完全一致（防止有人直接改資料庫）
-        units = [{"unit_master_id": ln["unit_master_id"], "basis_value": ln["basis_value"]} for ln in before["lines"]]
-        calc_basis = "ratio" if before["basis_type"] == "category" else before["basis_type"]
-        norm_items = _check_items(conn, before["case_id"], before["expense_id"],
-                                  [{"settlement_id": i["settlement_id"], "covered_amount": i["covered_amount"]}
-                                   for i in before["items"]])
-        total = sum(x["covered_amount"] for x in norm_items)
-        if total != before["original_amount"]:
-            raise BatchError(f"涵蓋總額 {total:,} 跟分攤原額 {before['original_amount']:,} 不一致")
-        _, unit_list = _resolve_units(conn, calc_basis, units, "")
-        result = allocate(total, unit_list, calc_basis, rounding_rule=before["rounding_rule"],
-                          designated_unit_id=before["designated_unit_id"])
-        stored = [[str(ln[k]) for k in _COMPARE] for ln in before["lines"]]
-        fresh = [[str(ln[k]) for k in _COMPARE] for ln in result["lines"]]
-        if stored != fresh:
-            raise BatchError("分攤明細跟重新計算的結果不一致，請重新編輯後再鎖定")
-        exclude = [batch_id] + ([old_id] if old_id is not None else [])
-        marks = ",".join("?" * len(exclude))
-        hmarks = ",".join("?" * len(HOLDING_STATUSES))
-        for it in norm_items:
-            other = int(_one(conn, f"SELECT COALESCE(SUM(i.covered_amount), 0) AS s FROM allocation_batch_items i"
-                                   f" JOIN allocation_batches b ON b.id = i.batch_id WHERE i.settlement_id = ?"
-                                   f" AND b.status = 'locked' AND b.id NOT IN ({marks})",
-                             (it["settlement_id"], *exclude))["s"])
-            dept_used = int(_one(conn, f"SELECT COALESCE(SUM(l.amount), 0) AS s FROM reimbursement_lines l"
-                                       f" JOIN reimbursement_forms f ON f.id = l.form_id WHERE l.settlement_id = ?"
-                                       f" AND l.allocation_batch_id IS NULL AND f.status IN ({hmarks})",
-                                 (it["settlement_id"], *HOLDING_STATUSES))["s"])
-            if other + dept_used + it["covered_amount"] > it["claim_amount"]:
-                inv = it["invoice_no"] or it["settlement_id"]
-                raise BatchError(
-                    f"請款 {inv} 已經被其他分攤批次覆蓋 {other:,} 元、直接掛部門核銷 {dept_used:,} 元，"
-                    f"這個批次再覆蓋 {it['covered_amount']:,} 元會超過請款 {it['claim_amount']:,} 元")
-        # 單位字面以鎖定當下為準，明細跟快照一致
-        for ln in result["lines"]:
-            conn.execute("UPDATE allocation_lines SET unit_code = ?, unit_name = ? WHERE batch_id = ? AND unit_master_id = ?",
-                         (ln["unit_code"], ln["unit_name"], batch_id, ln["unit_master_id"]))
-        ts = now_tpe()
-        snapshot = {"batch_no": before["batch_no"], "case_id": before["case_id"], "expense_id": before["expense_id"],
-                    "replaces_batch_id": old_id, "original_amount": total, "basis_type": before["basis_type"],
-                    "basis_category": before["basis_category"], "basis_version": before["basis_version"],
-                    "basis_date": before["basis_date"], "period_label": before["period_label"],
-                    "note": before["note"], "rounding_rule": before["rounding_rule"],
-                    "designated_unit_id": before["designated_unit_id"], "basis_sum": str(result["basis_sum"]),
-                    "ratio_gap": str(result["ratio_gap"]), "diff": result["diff"],
-                    "items": [{"settlement_id": i["settlement_id"], "schedule_id": i["schedule_id"],
-                               "invoice_no": i["invoice_no"], "claim_amount": i["claim_amount"],
-                               "covered_amount": i["covered_amount"]} for i in norm_items],
-                    "lines": [{k: (str(v) if k in ("basis_value", "share_pct", "raw_amount") else v)
-                               for k, v in ln.items()} for ln in result["lines"]],
-                    "locked_by": actor, "locked_at": ts}
-        if old is not None:
-            old_full = _get(conn, old_id)
-            conn.execute("UPDATE allocation_batches SET status = 'superseded' WHERE id = ?", (old_id,))
-            _audit(conn, old_id, "supersede", old_full, actor)
-        conn.execute("UPDATE allocation_batches SET status = 'locked', locked_by = ?, locked_at = ?, snapshot_json = ?"
-                     " WHERE id = ?", (actor, ts, json.dumps(snapshot, ensure_ascii=False), batch_id))
-        _audit(conn, batch_id, "lock", before, actor)
-        return _get(conn, batch_id)
+        return _lock(conn, batch_id, actor)
 
 
 @_friendly

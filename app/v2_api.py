@@ -11,7 +11,7 @@
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
 from urllib.parse import quote
 
@@ -22,6 +22,7 @@ from app import store
 from app import v2_batches as bt
 from app import v2_delivery as dl
 from app import v2_export as ex
+from app import v2_import as im
 from app import v2_seed as sd
 from app import v2_views as vw
 from app import v2_reimbursement as rm
@@ -163,6 +164,29 @@ class ReplaceIn(BaseModel):
     header: dict[str, Any] = Field(default_factory=dict)
     lines: list[dict[str, Any]] = Field(default_factory=list)
     payees: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class ImportIn(BaseModel):
+    case_id: Id = Field(ge=1, le=MAX_ID)
+    form_b64: str = Field(max_length=8 * 1024 * 1024)          # 附件三（base64）
+    alloc_b64: str = Field(default="", max_length=8 * 1024 * 1024)   # 附件四（base64，可省略）
+    filename: str = Field(default="", max_length=200)
+    settlement_ids: list[Annotated[Id, Field(ge=1, le=MAX_ID)] | None] = Field(default_factory=list,
+                                                                               max_length=im.MAX_FORM_LINES)
+    create_missing_units: bool = False
+    confirm_units: list[str] = Field(default_factory=list, max_length=2000)   # 預覽時列出、助理確認要新建的單位
+    allow_duplicate: bool = False
+
+
+def _b64(s: str, what: str) -> bytes | None:
+    import base64
+    import binascii
+    if not s:
+        return None
+    try:
+        return base64.b64decode(s, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=400, detail=f"{what}上傳內容壞掉，請重新選檔") from None
 
 
 def _units(units: list[Unit] | None) -> list[dict[str, Any]] | None:
@@ -428,6 +452,23 @@ def register_v2_routes(app: FastAPI) -> None:
     def v2_demo_clear() -> dict[str, Any]:
         _no_admin()
         return _call(sd.clear_v2_demo)
+
+    # ── 匯入助理原本的 附件三＋附件四 ──
+    @app.post("/api/v2/import/form")
+    def v2_import_form(p: ImportIn, commit: bool = False) -> dict[str, Any]:
+        _no_admin()
+        _need_reviewer("匯入原檔")
+        if p.create_missing_units and _role() != "manager_assistant":   # 比照 V1：單位主檔只有主管／助理能新增
+            raise HTTPException(status_code=403, detail="自動新建單位只限主管／助理；請先請助理在單位主檔建好")
+        form = _b64(p.form_b64, "費用核銷申請書")
+        if not form:
+            raise HTTPException(status_code=400, detail="請選擇附件三 費用核銷申請書")
+        alloc = _b64(p.alloc_b64, "費用分攤表")
+        choices = {"settlement_ids": p.settlement_ids, "create_missing_units": p.create_missing_units,
+                   "confirm_units": p.confirm_units, "allow_duplicate": p.allow_duplicate}
+        if not commit:
+            return _call(im.preview, p.case_id, form, alloc, choices)
+        return _call(im.commit, p.case_id, form, alloc, choices, _actor(), filename=im.clean_filename(p.filename))
 
     @app.get("/api/v2/settlements/{settlement_id}/remaining")
     def v2_settlement_remaining(settlement_id: int) -> dict[str, Any]:

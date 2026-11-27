@@ -363,7 +363,8 @@
   async function formHtml() {
     const o = V2.ov;
     const chips = o.forms.map((f) => `<button type="button" class="v2-chip" aria-pressed="${f.id === V2.formId}" data-act="pick-form" data-id="${esc(f.id)}">${esc(f.form_no)} ${tag(FORM_STATE, f.status)}</button>`).join("");
-    const add = canEdit() ? `<button type="button" class="v2-btn dashed" data-act="new-form">＋ 新增核銷申請單</button>` : "";
+    const add = (canEdit() ? `<button type="button" class="v2-btn dashed" data-act="new-form">＋ 新增核銷申請單</button>` : "")
+      + (canEdit() && reviewer() ? `<button type="button" class="v2-btn" data-act="imp-open">匯入原檔（附件三＋附件四）</button>` : "");
     let body;
     if (V2.formDraft && !V2.formDraft.id) body = await formEditorHtml(null);
     else if (V2.formId) {
@@ -647,6 +648,90 @@
   }
 
   // ── 事件 ───────────────────────────────────────────
+  // ── 匯入助理原本的 附件三 費用核銷申請書＋附件四 費用分攤表 ──
+  // 2026-11-28 Antigravity 檢核後：綁定案件、換檔清選擇、處理中鎖住、預覽結果原樣帶回確認（資料變了後端會擋）。
+  const IMP_MAX = 5 * 1024 * 1024;
+  function readB64(file) {
+    return new Promise((ok, bad) => {
+      const r = new FileReader();
+      r.onload = () => ok(String(r.result).split(",")[1] || "");
+      r.onerror = () => bad(new Error("檔案讀不到，請重新選檔"));
+      r.readAsDataURL(file);
+    });
+  }
+  function impBody() {
+    const m = V2.imp, p = m.preview;
+    return { case_id: m.caseId, form_b64: m.form || "", alloc_b64: m.alloc || "", filename: m.formName || "",
+      settlement_ids: m.sids, create_missing_units: !!m.mkUnits, allow_duplicate: !!m.dup,
+      confirm_units: (p && p.allocation && p.allocation.to_create) || [] };
+  }
+  function impDrawer(errText) {
+    const m = V2.imp, p = m.preview;
+    let res = "";
+    if (p) {
+      const errs = p.errors.length ? `<div class="v2-msg err" role="alert" id="imp-errs"><b>還不能匯入（${p.errors.length} 項）</b><ol>${p.errors.map((x) => `<li>${esc(x)}</li>`).join("")}</ol></div>` : `<div class="v2-msg ok" role="status">檢查通過，可以匯入。</div>`;
+      const warns = p.warnings.length ? `<div class="v2-msg info"><b>請留意</b><ol>${p.warnings.map((x) => `<li>${esc(x)}</li>`).join("")}</ol></div>` : "";
+      const lines = numbered(p.lines.map((l, i) => ({ ...l, i, ptype: l.payee_type === "employee" ? "員工" : "廠商" })), "L");
+      const lcols = [NO, { k: "item_name", label: "項目" }, { k: "dept", label: "費用歸屬部門" }, { k: "amount", label: "金額", num: true, html: (r) => money(r.amount) },
+        { k: "payee", label: "受款人", html: (r) => `${esc(r.payee)}<br><small>${esc(r.ptype)} ${esc(r.ident)}</small>` },
+        { k: "settlement_id", label: "對到的請款", nosort: true, html: (r) => `<select data-act="imp-sid" data-i="${r.i}" aria-label="明細第 ${r.i + 1} 列對到哪一筆請款" ${m.busy ? "disabled" : ""}><option value="">（請選）</option>${r.candidates.map((c) => `<option value="${esc(c.id)}" ${c.id === r.settlement_id ? "selected" : ""}>${esc(c.invoice_no || "請款 " + c.id)}・${esc(c.settle_month || "")}・${esc(c.expense_name || "")}・${esc(c.vendor || "")}・請款 ${money(c.claim_amount)}・可用 ${money(c.remaining)}</option>`).join("")}</select>` }];
+      const a = p.allocation;
+      const units = a ? numbered(a.units, "U") : [];
+      const ucols = [NO, { k: "code", label: "代號" }, { k: "name", label: "部門" }, { k: "headcount", label: "人數", num: true },
+        { k: "amount", label: "原檔金額", num: true, html: (r) => money(r.amount) },
+        { k: "computed", label: "系統重算", num: true, html: (r) => (r.computed === undefined || r.computed === null ? "—" : r.computed === r.amount ? money(r.computed) : `<b style="color:var(--v2-err)">${money(r.computed)}</b>`) },
+        { k: "status", label: "單位主檔", html: (r) => (r.status === "對到" ? "對到" : `<b>${esc(r.status)}</b>`) }];
+      const f = p.form, d = p.deductions;
+      const dupErr = p.errors.some((x) => x.includes("已經匯入過"));
+      res = `${errs}${warns}<h3>申請書（${esc(f.sheet)}）</h3><p class="v2-sub">申請單位 ${esc(f.apply_dept || "—")}・申請日期 ${esc(f.apply_date || "（空白，匯入後可補）")}・付款 ${esc(PAY[f.payment_method] || "（沒勾）")}</p>
+        <p class="v2-sub">合計 ${money(p.total)}・代扣稅款 ${money(d.tax_withheld)}・代扣補充保費 ${money(d.nhi_withheld)}・暫借款 ${money(d.advance_offset)}・實付款 <b>${money(p.net)}</b></p>
+        ${table("imp-lines", lcols, lines, "", "申請書明細")}<p class="v2-note" style="white-space:pre-line">用途說明：${esc(f.note || "—")}</p>
+        ${a ? `<h3>分攤表（${esc(a.sheet)}，合計 ${money(a.total)}）</h3>${a.rule_label ? `<p class="v2-sub">尾差規則：${esc(a.rule_label)}（照原檔對出來的）</p>` : ""}${(a.to_create || []).length ? `<p class="v2-sub">匯入時會在單位主檔新建 ${a.to_create.length} 個單位：${esc(a.to_create.map((x) => x.split("|")[1]).join("、"))}</p>` : ""}${table("imp-units", ucols, units, "", "分攤表各部門")}` : ""}
+        ${dupErr ? `<p><label><input type="checkbox" data-act="imp-dup" ${m.dup ? "checked" : ""}> 確認不是重複匯入（同一份申請書要再匯一次）</label></p>` : ""}
+        <p class="v2-note">匯入後：申請單是「草稿」，檢查後照平常流程送出；分攤批次會直接「鎖定」並佔用請款額度——如果之後作廢這張申請單，記得到「請款與分攤」把這個批次也作廢。</p>
+        <div class="v2-row"><button type="button" class="v2-btn primary" data-act="imp-commit" ${p.can_commit && !m.busy ? "" : "disabled"}>確認匯入（建成草稿，檢查後再送出）</button>${errText ? `<span class="v2-msg err" role="alert">${esc(errText)}</span>` : ""}</div>`;
+    }
+    const err = errText && !p ? `<div class="v2-msg err" role="alert">${esc(errText)}</div>` : "";
+    drawer("匯入原檔：附件三 費用核銷申請書＋附件四 費用分攤表", `${err}<p class="v2-note">直接用助理原本的 Excel（.xlsx，5MB 以內）。舊版 .xls 請先用 Excel「另存新檔」成 .xlsx。請款（發票）要先在費用登錄登錄好。</p>
+      <p><label>附件三 費用核銷申請書 <input type="file" accept=".xlsx" data-act="imp-file" data-f="form"></label>${m.formName ? `<br><small>已選：${esc(m.formName)}</small>` : ""}</p>
+      <p><label>附件四 費用分攤表（申請書寫「詳費用分攤表」時要附） <input type="file" accept=".xlsx" data-act="imp-file" data-f="alloc"></label>${m.allocName ? `<br><small>已選：${esc(m.allocName)}</small> <button type="button" class="linkish" data-act="imp-clear-alloc">清除</button>` : ""}</p>
+      <p><label><input type="checkbox" data-act="imp-mk" ${m.mkUnits ? "checked" : ""}> 分攤表有單位主檔沒有的部門時，匯入時自動新建（只適用分攤表；申請書直接寫的部門要先在單位主檔建好）</label></p>
+      <div class="v2-row"><button type="button" class="v2-btn" data-act="imp-preview" ${m.form && !m.busy ? "" : "disabled"}>${m.busy ? "處理中…" : "預覽（不會寫入）"}</button></div>${res}`);
+    if (errText && p) document.querySelector("#v2-drawer [data-act=imp-commit]")?.scrollIntoView({ block: "center" });
+  }
+  async function impPreview() {
+    const m = V2.imp;
+    if (!m || m.busy) return;
+    const seq = (m.seq = (m.seq || 0) + 1);
+    m.busy = true;
+    impDrawer();
+    let errText = null, data = null;
+    try { data = await send("/api/v2/import/form", "POST", impBody()); } catch (e) { errText = e.message || String(e); }
+    if (V2.imp !== m || m.seq !== seq) return;      // 換案件、關掉或有更新的預覽：丟掉這次回應
+    m.busy = false;
+    if (document.getElementById("v2-drawer").hidden) { V2.imp = null; return; }   // 按 Esc 關掉了
+    m.preview = data;
+    if (data) m.sids = data.lines.map((l) => l.settlement_id);   // 預覽對到的請款原樣帶回確認
+    impDrawer(errText);
+  }
+  async function impCommit() {
+    const m = V2.imp;
+    if (!m || m.busy || !m.preview || !m.preview.can_commit) return;
+    m.busy = true;
+    impDrawer();
+    let r = null, errText = null;
+    try { r = await send("/api/v2/import/form?commit=true", "POST", impBody()); } catch (e) { errText = e.message || String(e); }
+    if (V2.imp !== m) return;
+    m.busy = false;
+    if (!r && document.getElementById("v2-drawer").hidden) { V2.imp = null; say("err", errText); return renderFee(); }
+    if (!r) return impDrawer(errText);
+    closeDrawer();
+    say("ok", `已匯入：申請單 ${r.form_no}（草稿）${r.batch_no ? `、分攤批次 ${r.batch_no}（已鎖定）` : ""}。請檢查後送出。`);
+    V2.imp = null;
+    if (V2.caseId === m.caseId) { V2.tab = "form"; V2.formId = r.form_id; V2.formDraft = null; }
+    return renderFee();
+  }
+
   const feeVisible = () => document.getElementById("v2-fee")?.hidden === false;
   async function refresh() { await (feeVisible() ? renderFee() : renderWorkbench()); }
   function ask(q) { const r = window.prompt(q); return r === null ? null : r.trim(); }
@@ -676,13 +761,18 @@
       V2.sort[el.dataset.key] = { k: el.dataset.col, dir: s.k === el.dataset.col ? -s.dir : 1 };
       if (el.closest("#v2-drawer")) {
         if (el.dataset.key.startsWith("kpi-")) return kpiDrawer(el.dataset.key.slice(4));
+        if (el.dataset.key.startsWith("imp-") && V2.imp) return impDrawer();
         return;
       }
       return feeVisible() ? renderFee() : renderWorkbench(false);
     }
-    if (act === "drawer-close") return closeDrawer();
-    if (act === "open-case") { V2.caseId = id; V2.tab = "overview"; V2.formId = V2.batchId = V2.alloc = V2.formDraft = null; V2.year = ""; return renderFee(); }
-    if (act === "case-list") { V2.caseId = null; return renderFee(); }
+    if (act === "drawer-close") { V2.imp = null; return closeDrawer(); }
+    if (act === "imp-open") { V2.imp = { caseId: V2.caseId, sids: [], mkUnits: false }; return impDrawer(); }
+    if (act === "imp-preview") return impPreview();
+    if (act === "imp-commit") return impCommit();
+    if (act === "imp-clear-alloc") { V2.imp.alloc = ""; V2.imp.allocName = ""; V2.imp.preview = null; return impDrawer(); }
+    if (act === "open-case") { V2.imp = null; V2.caseId = id; V2.tab = "overview"; V2.formId = V2.batchId = V2.alloc = V2.formDraft = null; V2.year = ""; return renderFee(); }
+    if (act === "case-list") { V2.imp = null; V2.caseId = null; return renderFee(); }
     if (act === "tab") {
       closeDrawer();
       V2.tab = el.dataset.tab;
@@ -865,6 +955,24 @@
     const el = e.target.closest("[data-act]");
     if (!el || !el.closest(".v2")) return;
     const act = el.dataset.act, id = Number(el.dataset.id) || null;
+    if (act === "imp-file") {
+      const m = V2.imp;
+      if (!m || m.busy) return;
+      const file = el.files && el.files[0];
+      const k = el.dataset.f;
+      let errText = null;
+      m.preview = null;
+      if (k === "form") { m.sids = []; m.dup = false; }               // 換申請書：之前選的請款不能沿用
+      if (!file) { m[k] = ""; m[k + "Name"] = ""; }
+      else if (!/\.xlsx$/i.test(file.name)) errText = /\.xls$/i.test(file.name) ? "這是舊版 .xls，請用 Excel「另存新檔」成 .xlsx 再選" : "請選 .xlsx 檔";
+      else if (file.size > IMP_MAX) errText = "檔案超過 5MB，請確認選對檔案";
+      else { try { m[k] = await readB64(file); m[k + "Name"] = file.name; } catch (err) { errText = err.message; } }
+      if (V2.imp !== m) return;
+      return impDrawer(errText);
+    }
+    if (act === "imp-mk") { if (!V2.imp || V2.imp.busy) { el.checked = !el.checked; return; } V2.imp.mkUnits = el.checked; return V2.imp.preview ? impPreview() : impDrawer(); }
+    if (act === "imp-dup") { if (!V2.imp || V2.imp.busy) { el.checked = !el.checked; return; } V2.imp.dup = el.checked; return impPreview(); }
+    if (act === "imp-sid") { if (!V2.imp || V2.imp.busy) return; V2.imp.sids[Number(el.dataset.i)] = el.value ? Number(el.value) : null; return impPreview(); }
     if (["claim-pick", "claim-cover", "alloc-basis", "alloc-field", "unit-val"].includes(act) && V2.alloc) V2.alloc.dirty = true;
     if (act === "claim-pick") { if (el.checked) V2.alloc.items[id] = String(el.dataset.free || ""); else delete V2.alloc.items[id]; return renderFee(); }
     if (act === "claim-cover") { V2.alloc.items[id] = el.value; return renderFee(); }
