@@ -31,6 +31,8 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8888
 
 要開機自動啟動，可用「工作排程器」建立一個登入時執行上面指令的工作（之後可再協助設定）。
 
+> 2026-11-29：用 notebook-package 的 service.ps1 第一次啟動時，若沒有 .env 會自動建立：要密碼登入、ap01～ap06 與 admin 各一組隨機密碼（只在畫面顯示一次，請抄下來）。
+
 ## 3. 備份（重要）
 
 資料都在單一 SQLite 檔：`data/fee_control.db`。備份就是複製這個檔：

@@ -1,7 +1,7 @@
 // 前端建置版本（單一來源）。每次改前端就 bump 版本號＋index.html 的 ?v=。
 // 版本號「vX.Y.Z」永遠往上加、永不重複——同一天更新多次也分得出第幾版；號碼大＝新。
 // 徽章顯示前後端版本號，對不上＝後端沒重啟，會亮警告。格式「vX.Y.Z · 日期 · 摘要」。
-const BUILD_TAG = "v0.98.1 · 2026-11-29 · 進度以專案進度系統為準";
+const BUILD_TAG = "v0.98.2 · 2026-11-29 · 修 5 個高嚴重度問題";
 (async () => {
   const badge = document.querySelector("#build-badge");
   if (!badge) return;
@@ -1470,7 +1470,7 @@ document.addEventListener("submit", async (event) => {
         commit_span_months: Number(v("[data-sec-span]") || 0),
         next_amount_rule: v("[data-sec-next-rule]"),
         growth_pct: Number(v("[data-sec-growth]") || 0),
-        carry_over: f.querySelector("[data-sec-carry]")?.checked ? 1 : 0,
+        carry_over: form.querySelector("[data-sec-carry]")?.checked ? 1 : 0,
         achievement_basis: v("[data-sec-basis]"),
         shortfall_action: v("[data-sec-shortfall]"),
       }),

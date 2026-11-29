@@ -225,18 +225,24 @@ function Test-Ready {
     $envFile = Join-Path $APPROOT ".env"
     if (-not (Test-Path $envFile)) {
         Write-Host ""
-        Write-Host "  找不到 .env 設定檔，自動建立一份試辦用的（免密碼登入）。" -ForegroundColor Yellow
-        Write-Host "  正式使用前請把 PILOT_PASSWORDLESS 改成 0，並設定各自的密碼。"
-        $rnd = -join ((1..48) | ForEach-Object { "{0:x}" -f (Get-Random -Max 16) })
-        @(
-            "SESSION_SECRET=$rnd"
-            "AP01_PASSWORD=1qaz@WSX"
-            "AP02_PASSWORD=1qaz@WSX"
-            "AP03_PASSWORD=1qaz@WSX"
-            "AP04_PASSWORD=1qaz@WSX"
-            "ADMIN_PASSWORD=1qaz@WSX"
-            "PILOT_PASSWORDLESS=1"
-        ) | Set-Content -Path $envFile -Encoding utf8
+        # 2026-11-29：原本預設免密碼＋所有帳號同一組弱密碼，放到公司電腦等於誰都進得來。
+        # 改成：要密碼登入，每個帳號各自產一組隨機密碼，只在這裡顯示一次。
+        Write-Host "  找不到 .env 設定檔，自動建立一份（要密碼登入，每個帳號各一組隨機密碼）。" -ForegroundColor Yellow
+        $chars = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789"
+        function New-Pw { -join ((1..12) | ForEach-Object { $chars[(Get-Random -Max $chars.Length)] }) }
+        $rnd = -join ((1..64) | ForEach-Object { "{0:x}" -f (Get-Random -Max 16) })
+        $lines = @("SESSION_SECRET=$rnd")
+        Write-Host ""
+        Write-Host "  ===== 各帳號的初始密碼（只顯示這一次，請抄下來交給各使用者）=====" -ForegroundColor Cyan
+        foreach ($u in @("AP01", "AP02", "AP03", "AP04", "AP05", "AP06", "ADMIN")) {
+            $pw = New-Pw
+            $lines += "$($u)_PASSWORD=$pw"
+            Write-Host ("  {0,-6} {1}" -f $u.ToLower(), $pw)
+        }
+        Write-Host "  ======================================================================" -ForegroundColor Cyan
+        Write-Host "  忘記密碼：用記事本打開 $envFile 修改那一行，改完重新啟動服務。"
+        $lines += "PILOT_PASSWORDLESS=0"
+        $lines | Set-Content -Path $envFile -Encoding utf8
     }
     return $true
 }

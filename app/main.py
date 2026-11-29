@@ -1042,7 +1042,7 @@ CSV_COLUMNS: dict[str, list[tuple[str, str]]] = {
 
 # 後端建置日期／標記（單一來源）：由 /health 回傳，前端徽章拿來跟自己的版本比對。
 # 每次改後端就 bump；若前端徽章顯示的後端日期不對，代表 uvicorn 沒重啟。
-BACKEND_BUILD = "v0.98.1 · 2026-11-29 · 專案頁註明進度以專案進度系統為準"
+BACKEND_BUILD = "v0.98.2 · 2026-11-29 · 修 5 個高嚴重度問題（清單上限、費用區段、交接權限、帳號登入、啟動密碼）"
 
 # 試辦免密碼登入：預設關（測試維持嚴格密碼驗證）；上線試辦的伺服器用環境變數 PILOT_PASSWORDLESS=1 打開。
 # 打開後，內建帳號（ap01~ap04/admin）從下拉選單選角色即可登入、不需密碼。僅供 localhost 試辦，勿用於正式環境。
@@ -1061,7 +1061,9 @@ SEARCH_TYPE_MODULE = {
     "project_item": "projects", "signoff": "signoff", "purchase": "purchases",
 }
 HANDLER_FORBIDDEN_PREFIXES = ("/api/audit-logs", "/api/import-batches", "/api/dev-console",
-                              "/api/settle-schedule")  # 承辦不得使用（稽核/匯入/開發者控制台；標已付僅主管/助理）
+                              "/api/settle-schedule",
+                              # 2026-11-29：離職交接會把別人的案件／合約整批轉走、跨模組串接會改別人資料的歸戶，承辦不能用
+                              "/api/handover", "/api/cross-links", "/api/personnel-workload")  # 承辦不得使用
 LOCAL_AUTH_USERS: dict[str, dict[str, Any]] = {
     "ap01": {
         "username": "ap01",
@@ -1412,7 +1414,8 @@ def create_app() -> FastAPI:
             {"username": u, "label": a["role_name"]}
             for u, a in LOCAL_AUTH_USERS.items()
         ]
-        if pilot_passwordless():
+        # 後台新建的帳號一律列出：原本只有免密碼模式才列，正式（要密碼）模式下新帳號在下拉選不到、等於登不進來（2026-11-29 修）
+        if True:
             accounts += [
                 {"username": r["username"],
                  "label": f"{r['display_name'] or r['username']}／{ROLE_TEMPLATES.get(r['role_code'], {}).get('role_name', r['role_code'])}"}
@@ -1896,7 +1899,7 @@ def create_app() -> FastAPI:
         return ok(result)
 
     @app.get("/api/cases")
-    def cases(limit: int = Query(100, ge=1, le=500)) -> dict[str, Any]:
+    def cases(limit: int = Query(5000, ge=1, le=5000)) -> dict[str, Any]:
         return ok(list_rows("cases", limit))
 
     @app.get("/api/cases/progress")
@@ -2099,7 +2102,7 @@ def create_app() -> FastAPI:
         return handle_create("contracts", payload.model_dump())
 
     @app.get("/api/contracts")
-    def contracts(limit: int = Query(100, ge=1, le=500)) -> dict[str, Any]:
+    def contracts(limit: int = Query(5000, ge=1, le=5000)) -> dict[str, Any]:
         return ok(list_rows("contracts", limit))
 
     @app.patch("/api/contracts/{contract_id}")
@@ -2198,7 +2201,7 @@ def create_app() -> FastAPI:
         return handle_create("payments", payload.model_dump())
 
     @app.get("/api/payments")
-    def payments(limit: int = Query(100, ge=1, le=500)) -> dict[str, Any]:
+    def payments(limit: int = Query(5000, ge=1, le=5000)) -> dict[str, Any]:
         return ok(list_rows("payments", limit))
 
     @app.patch("/api/payments/{payment_id}")
@@ -2218,7 +2221,7 @@ def create_app() -> FastAPI:
         return handle_create("documents", payload.model_dump())
 
     @app.get("/api/documents")
-    def documents(limit: int = Query(100, ge=1, le=500)) -> dict[str, Any]:
+    def documents(limit: int = Query(5000, ge=1, le=5000)) -> dict[str, Any]:
         return ok(list_rows("documents", limit))
 
     @app.patch("/api/documents/{document_id}")
@@ -2239,7 +2242,7 @@ def create_app() -> FastAPI:
         return handle_create("budgets", payload.model_dump())
 
     @app.get("/api/budgets")
-    def budgets(limit: int = Query(100, ge=1, le=500)) -> dict[str, Any]:
+    def budgets(limit: int = Query(5000, ge=1, le=5000)) -> dict[str, Any]:
         return ok(list_rows("budgets", limit))
 
     @app.get("/api/budgets/{budget_id}/annual")
@@ -2621,7 +2624,7 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="找不到這個專案。") from exc
 
     @app.get("/api/projects")
-    def projects(limit: int = Query(100, ge=1, le=500)) -> dict[str, Any]:
+    def projects(limit: int = Query(5000, ge=1, le=5000)) -> dict[str, Any]:
         return ok(list_projects(limit))
 
     @app.patch("/api/projects/{project_id}")
@@ -2642,7 +2645,7 @@ def create_app() -> FastAPI:
         return handle_create("expense_masters", payload.model_dump())
 
     @app.get("/api/expenses")
-    def list_expenses(limit: int = Query(100, ge=1, le=500)) -> dict[str, Any]:
+    def list_expenses(limit: int = Query(5000, ge=1, le=5000)) -> dict[str, Any]:
         return ok(list_rows("expense_masters", limit))
 
     @app.patch("/api/expenses/{expense_id}")
@@ -3045,7 +3048,7 @@ def create_app() -> FastAPI:
         return handle_create("signoffs", payload.model_dump())
 
     @app.get("/api/signoffs")
-    def signoffs(limit: int = Query(100, ge=1, le=500)) -> dict[str, Any]:
+    def signoffs(limit: int = Query(5000, ge=1, le=5000)) -> dict[str, Any]:
         return ok(list_rows("signoffs", limit))
 
     @app.patch("/api/signoffs/{signoff_id}")
@@ -3066,7 +3069,7 @@ def create_app() -> FastAPI:
         return handle_create("purchases", payload.model_dump())
 
     @app.get("/api/purchases")
-    def purchases(limit: int = Query(100, ge=1, le=500)) -> dict[str, Any]:
+    def purchases(limit: int = Query(5000, ge=1, le=5000)) -> dict[str, Any]:
         return ok(list_rows("purchases", limit))
 
     @app.patch("/api/purchases/{purchase_id}")
