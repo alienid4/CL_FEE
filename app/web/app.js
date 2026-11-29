@@ -1,7 +1,7 @@
 // 前端建置版本（單一來源）。每次改前端就 bump 版本號＋index.html 的 ?v=。
 // 版本號「vX.Y.Z」永遠往上加、永不重複——同一天更新多次也分得出第幾版；號碼大＝新。
 // 徽章顯示前後端版本號，對不上＝後端沒重啟，會亮警告。格式「vX.Y.Z · 日期 · 摘要」。
-const BUILD_TAG = "v0.97.0 · 2026-11-28 · V2 匯入原檔（附件三＋附件四）";
+const BUILD_TAG = "v0.98.0 · 2026-11-29 · 匯入進度系統清單＋預算大表";
 (async () => {
   const badge = document.querySelector("#build-badge");
   if (!badge) return;
@@ -287,6 +287,7 @@ const resourceConfig = {
           : `<button type="button" class="btn-sm" data-assign-project-case="${i.id}" title="歸戶到案件才會有系統編號、也才會出現在案件的進度圖/矩陣">＋歸戶</button>` },
       { label: "編號", cell: (i) => `<strong>${escapeHtml(i.project_code)}</strong>` },
       { label: "專案名稱", cell: (i) => `<button type="button" class="link-btn" data-view-items="${i.id}" title="查看細項（進度總表）">${escapeHtml(i.project_name)}</button>` },
+      { label: "進度系統", cell: (i) => pmStatusCell(i.id) },
       { label: "層級", cell: (i) => escapeHtml(valueOrDash(i.level)) },
       { label: "必要性", cell: (i) => escapeHtml(valueOrDash(i.necessity)) },
       { label: "負責人", cell: (i) => `<span class="muted">${escapeHtml(valueOrDash(i.owner))}</span>` },
@@ -437,6 +438,35 @@ function systemCodeCellPayment(payment) {
 // 帶過去的是「公司內部合約系統編號」(external_code)，不是本系統的合約編號——
 // 助理 0803 明確要求兩者分開，拿本系統的號去查對方系統只會查不到。
 let contractSystemUrl = "";
+// 專案進度系統（Project APP）：工程師在那邊填進度，這裡只顯示綁定專案的狀態（2026-11-29）
+let pmSystemUrl = "";
+let pmLinksByProject = {};
+async function loadPmLinks() {
+  try {
+    const d = (await api("/api/pm-links")).data || {};
+    pmLinksByProject = {};
+    for (const x of d.links || []) (pmLinksByProject[x.project_id] = pmLinksByProject[x.project_id] || []).push(x);
+  } catch (_e) { pmLinksByProject = {}; }
+}
+function pmSystemHref(code) {
+  const base = String(pmSystemUrl || "").trim();
+  if (!base || !/^https?:\/\/[^/\s]/i.test(base)) return "";
+  return base.includes("{code}") ? base.split("{code}").join(encodeURIComponent(code)) : base;
+}
+function pmStatusCell(projectId) {
+  const arr = pmLinksByProject[projectId] || [];
+  if (!arr.length) return `<span class="muted" title="還沒跟專案進度系統的專案綁定：到「資料管理›匯入／匯出›專案」匯入進度系統的專案清單">未綁定</span>`;
+  return arr.map((x) => {
+    const href = pmSystemHref(x.pm_code);
+    const code = href ? `<a class="ext-link" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" title="到專案進度系統看這個專案（要有該系統的帳號）">${escapeHtml(x.pm_code)}</a>` : escapeHtml(x.pm_code);
+    const od = Number(x.overdue_days) || 0;
+    const late = od ? ` <span class="badge warn" title="還沒完成，已超過計畫結束日 ${escapeHtml(x.planned_end || "")}">逾期 ${od} 天</span>` : "";
+    const stale = x.stale ? ` <span class="badge warn" title="這筆資料停在 ${escapeHtml(x.last_seen_at || "")}，之後沒有再匯入，狀態可能已經變了">資料停在 ${escapeHtml((x.last_seen_at || "").slice(5, 10))}</span>` : "";
+    const tip = `${x.status_hint || ""}｜${x.name || ""}｜計畫 ${x.planned_start || "?"} ～ ${x.planned_end || "?"}｜資料時間 ${x.last_seen_at || "未知"}`;
+    const cls = { done: "ok", cancelled: "muted", waiting: "warn", review: "info" }[x.status] || "";
+    return `<span class="li-st ${cls}" title="${escapeHtml(tip)}">${escapeHtml(x.status_label || "—")}</span> ${code}${late}${stale}`;
+  }).join("<br>");
+}
 function contractSystemHref(code) {
   const base = String(contractSystemUrl || "").trim();
   if (!base) return "";
@@ -4570,7 +4600,7 @@ async function loadAdminConsole() {
   if (!form) return;
   if (!currentUser || currentUser.role_code !== "admin") return;
   const s = (await api("/api/admin/settings")).data || {};
-  for (const k of ["smtp_host", "smtp_port", "smtp_user", "smtp_from", "email_map", "notify_enabled", "contract_system_url"]) {
+  for (const k of ["smtp_host", "smtp_port", "smtp_user", "smtp_from", "email_map", "notify_enabled", "contract_system_url", "pm_system_url"]) {
     if (form.elements[k]) form.elements[k].value = s[k] ?? "";
   }
   if (form.elements.smtp_password) form.elements.smtp_password.placeholder = s.smtp_password_set ? "已設定（留空＝不變更）" : "SMTP 密碼（留空＝不變更）";
@@ -4657,6 +4687,7 @@ async function loadOptions() {
     fill("#opt-project-necessity", o.project_necessity);
     fill("#opt-project-level", o.project_level);
     fill("#opt-project-rag", o.project_rag);
+    pmSystemUrl = o.pm_system_url || "";       // 專案進度系統連結樣板（後台可維護，空＝不顯示連結）
     contractSystemUrl = o.contract_system_url || "";  // 合約系統連結樣板（後台可維護，空＝不顯示連結）
     personnelGroupOptions = o.person_groups || [];   // 人員組別選項（後台可維護）
     populatePersonnelGroupSelects();
@@ -4911,7 +4942,7 @@ document.querySelector("#manager-focus-detail")?.addEventListener("click", (even
 async function refresh() {
   // 選項要先到再畫清單：合約清單的「🔗 合約系統」連結是用後台設定的網址組出來的，
   // 跟其他載入平行跑的話，清單常常先畫完、連結就整批不見（改設定後也要重進才會出現）。
-  await loadOptions();
+  await Promise.all([loadOptions(), loadPmLinks()]);   // 合約連結網址、專案清單的「進度系統」欄要先到
   await Promise.all([
     loadDashboard(), loadCases(), loadContracts(), loadPayments(), loadDocuments(),
     loadResource("budget"), loadResource("project"), loadResource("signoff"), loadResource("purchase"),
@@ -4929,6 +4960,7 @@ async function refresh() {
   }
   // 費用主檔的清單與「關聯合約」下拉都要等合約載完才畫得出來（合約編號要從快取查）
   await Promise.all([loadExpenses(), loadExpenseContractOptions()]);
+  if (typeof window.loadPmLinksPanel === "function") await window.loadPmLinksPanel();   // 匯入頁的已綁定清單
 }
 
 // 進度總表：組別 tab / 子 tab / 由總覽點列進單一專案

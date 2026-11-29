@@ -13,10 +13,12 @@ import time
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import Path as FPath
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+import app.legacy_import as legacy_import  # 專案進度系統清單＋預算大表匯入（2026-11-29）
 import app.store as store  # §8 付款排程等新函式用模組別名呼叫（既有 from-import 保留不動）
 from app.dev_console import console_status, run_console_command
 from app.notify import send_digests, send_test
@@ -950,6 +952,34 @@ class SettingsPatch(BaseModel):
     opt_contract_locations: str | None = None
     opt_wbs_standard_items: str | None = None
     contract_system_url: str | None = None
+    pm_system_url: str | None = Field(default=None, max_length=500)
+
+
+class PmLinkIn(BaseModel):
+    pm_code: str = Field(min_length=1, max_length=40)
+    project_id: int = Field(ge=1, le=2**31)
+
+
+class PmImportIn(BaseModel):
+    file_b64: str = Field(min_length=1, max_length=21 * 1024 * 1024)
+    filename: str = Field(default="", max_length=200)
+    links: list[PmLinkIn] = Field(default_factory=list, max_length=3000)
+    allow_duplicate: bool = False
+    accept_regression: bool = False
+
+
+class BookImportIn(BaseModel):
+    file_b64: str = Field(min_length=1, max_length=21 * 1024 * 1024)
+    filename: str = Field(default="", max_length=200)
+    allow_duplicate: bool = False
+    plan: str = Field(default="", max_length=64)        # 預覽回傳的計畫指紋；確認時要一樣才寫
+    skip_dup_budgets: bool = False                       # 系統裡已有同年同名預算的，這次不新增
+    accept_total_mismatch: bool = False                  # 表底合計跟逐列加總不一樣，助理確認過
+
+
+class PmBindIn(BaseModel):
+    pm_code: str = Field(min_length=1, max_length=40)
+    project_id: int = Field(ge=1, le=2**31)
 
 
 class UserCreateIn(BaseModel):
@@ -974,7 +1004,7 @@ SETTINGS_PUBLIC_KEYS = [
     "smtp_host", "smtp_port", "smtp_user", "smtp_from", "email_map", "notify_enabled",
     "opt_budget_categories", "opt_project_necessity", "opt_project_level", "opt_project_rag",
     "opt_contract_type", "opt_person_groups", "opt_contract_locations",
-    "opt_wbs_standard_items", "contract_system_url",
+    "opt_wbs_standard_items", "contract_system_url", "pm_system_url",
 ]
 
 # 主檔選項預設（後台未設定時採用）
@@ -1012,7 +1042,7 @@ CSV_COLUMNS: dict[str, list[tuple[str, str]]] = {
 
 # 後端建置日期／標記（單一來源）：由 /health 回傳，前端徽章拿來跟自己的版本比對。
 # 每次改後端就 bump；若前端徽章顯示的後端日期不對，代表 uvicorn 沒重啟。
-BACKEND_BUILD = "v0.97.0 · 2026-11-28 · V2 匯入助理原本的核銷申請書＋分攤表"
+BACKEND_BUILD = "v0.98.0 · 2026-11-29 · 匯入專案進度系統清單＋115預算範本＋費用項目整合大表"
 
 # 試辦免密碼登入：預設關（測試維持嚴格密碼驗證）；上線試辦的伺服器用環境變數 PILOT_PASSWORDLESS=1 打開。
 # 打開後，內建帳號（ap01~ap04/admin）從下拉選單選角色即可登入、不需密碼。僅供 localhost 試辦，勿用於正式環境。
@@ -1433,6 +1463,8 @@ def create_app() -> FastAPI:
             # 合約細項不進本系統（使用者拍板 A4：合約都是 PDF，細項在公司合約系統裡），
             # 這裡只存合約編號＋一個「查細項」連結樣板，讓人一鍵跳過去查，不用再輸一次。
             "contract_system_url": store_get_settings(["contract_system_url"])["contract_system_url"],
+            # 專案進度系統（Project APP）的連結樣板：{code}＝進度系統的專案編號；空＝不顯示連結
+            "pm_system_url": store_get_settings(["pm_system_url"])["pm_system_url"],
         })
 
     @app.get("/api/dashboard")
@@ -1565,6 +1597,15 @@ def create_app() -> FastAPI:
         data = payload.model_dump(exclude_unset=True)
         if data.get("smtp_password") == "":
             data.pop("smtp_password")  # 空＝不動密碼（避免誤清）
+        url = (data.get("pm_system_url") or "").strip()
+        if "pm_system_url" in data:
+            # 只收 http/https 而且要有主機名，擋 javascript: 之類被拿來當連結
+            from urllib.parse import urlparse
+            u = urlparse(url) if url else None
+            if url and (u.scheme.lower() not in ("http", "https") or not u.netloc
+                        or re.search(r"[\s\"'<>]", url)):
+                raise HTTPException(status_code=422, detail="專案進度系統網址要用 http:// 或 https:// 開頭、要有主機名稱，不能有空白或引號。")
+            data["pm_system_url"] = url
         store_set_settings(data)
         return ok(_settings_view())
 
@@ -2936,6 +2977,67 @@ def create_app() -> FastAPI:
         if not commit:
             return ok({"preview": True, "count": len(records), "sample": records[:10]})
         return ok({"preview": False, **commit_budgets_import(records, source_file=filename)})
+
+    # ---- 專案進度系統清單／預算大表匯入（2026-11-29）----
+    def _import_who(request: Request, what: str) -> dict[str, Any]:
+        who = get_account(_verify_session(request.cookies.get(AUTH_COOKIE_NAME, "")) or "") or {}
+        if who.get("role_code") not in ("manager_assistant", "admin"):
+            raise HTTPException(status_code=403, detail=f"只有助理或系統管理員可以{what}。")
+        return who
+
+    def _b64file(v: str) -> bytes:
+        import base64
+        import binascii
+        try:
+            return base64.b64decode(v or "", validate=True)
+        except (binascii.Error, ValueError):
+            raise HTTPException(status_code=400, detail="檔案內容格式不對，請重新選檔。") from None
+
+    def _legacy_call(fn, *args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except legacy_import.LegacyImportError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(status_code=409, detail="資料剛被別人改過，請重新按「預覽」再試一次。") from exc
+        except sqlite3.OperationalError as exc:
+            if "locked" in str(exc):
+                raise HTTPException(status_code=503, detail="有人正在匯入，請等幾秒再試。") from exc
+            raise
+
+    @app.post("/api/pm-projects/import")
+    def import_pm_projects(payload: PmImportIn, request: Request, commit: bool = Query(False)) -> dict[str, Any]:
+        who = _import_who(request, "匯入專案進度清單")
+        data, name = _b64file(payload.file_b64), legacy_import.im.clean_filename(payload.filename or "")
+        if not commit:
+            return ok(_legacy_call(legacy_import.pm_preview, data, name))
+        return ok(_legacy_call(legacy_import.pm_commit, data, name, [x.model_dump() for x in payload.links],
+                               who.get("username") or "", payload.allow_duplicate, payload.accept_regression))
+
+    @app.get("/api/pm-links")
+    def pm_links() -> dict[str, Any]:
+        return ok(legacy_import.pm_overview())
+
+    @app.post("/api/pm-links")
+    def create_pm_link(payload: PmBindIn, request: Request) -> dict[str, Any]:
+        who = _import_who(request, "綁定進度系統專案")
+        return ok(_legacy_call(legacy_import.pm_bind, payload.pm_code, payload.project_id, who.get("username") or ""))
+
+    @app.delete("/api/pm-links/{link_id}")
+    def delete_pm_link(request: Request, link_id: int = FPath(ge=1, le=2**31)) -> dict[str, Any]:
+        who = _import_who(request, "解除進度系統綁定")
+        return ok(_legacy_call(legacy_import.pm_unlink, link_id, who.get("username") or ""))
+
+    @app.post("/api/budget-book/import")
+    def import_budget_book(payload: BookImportIn, request: Request, commit: bool = Query(False)) -> dict[str, Any]:
+        who = _import_who(request, "匯入預算／費用項目大表")
+        data, name = _b64file(payload.file_b64), legacy_import.im.clean_filename(payload.filename or "")
+        if not commit:
+            return ok(_legacy_call(legacy_import.book_preview, data, name))
+        return ok(_legacy_call(legacy_import.book_commit, data, name, who.get("username") or "", payload.plan,
+                               payload.allow_duplicate, payload.skip_dup_budgets, payload.accept_total_mismatch))
 
     # ---- 簽呈 signoffs ----
     @app.post("/api/signoffs", status_code=201)

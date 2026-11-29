@@ -666,6 +666,8 @@ def initialize_database() -> None:
     with connect() as conn:
         conn.executescript(SCHEMA)
         create_v2_tables(conn)   # V2 試用版 8 張新表：只新增、不改既有表
+        from app.legacy_import import create_tables as _create_legacy_tables  # 避免循環匯入
+        _create_legacy_tables(conn)   # 專案進度對照＋大表匯入紀錄（2026-11-29）
         ensure_column(conn, "documents", "status", "TEXT NOT NULL DEFAULT 'active'")
         ensure_column(conn, "audit_logs", "actor", "TEXT NOT NULL DEFAULT 'local-dev'")
         ensure_column(conn, "cases", "note", "TEXT NOT NULL DEFAULT ''")
@@ -961,6 +963,11 @@ def _validate_contract(conn: sqlite3.Connection, fields: dict[str, Any],
         case_id = fields.get("case_id", (before or {}).get("case_id"))
         if parent is not None and case_id and parent["case_id"] and int(parent["case_id"]) != int(case_id):
             raise ValueError("原合約必須是同一個案件底下的合約。")
+
+
+def next_contract_system_code(conn: sqlite3.Connection, fields: dict[str, Any]) -> dict[str, Any]:
+    """公開版：其他模組（大表匯入）要配合約識別碼時用這個，規則只有一份。"""
+    return _next_contract_system_code(conn, fields)
 
 
 def _next_contract_system_code(conn: sqlite3.Connection, fields: dict[str, Any]) -> dict[str, Any]:

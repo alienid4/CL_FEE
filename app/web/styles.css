@@ -1984,3 +1984,20 @@ tr.sched-warn { background:var(--partial-bg); }
 .expiry-stats-row .pf-stats { margin-bottom:8px; }
 .expiry-kind { display:inline-block; margin:0 6px 0 4px; padding:1px 7px; border-radius:999px;
   background:var(--surface-2); border:1px solid var(--line); font-size:.72rem; color:var(--ink-2); white-space:nowrap; }
+
+/* 大表匯入預覽（2026-11-29） */
+.li-box { margin: 6px 0 10px; }
+.li-box:empty { display: none; }
+.li-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.li-err, .li-warn { border-radius: 6px; padding: 6px 10px; margin: 6px 0; }
+.li-err { background: #fdecea; }
+.li-warn { background: #fff7e0; }
+.li-err ol, .li-warn ol { margin: 4px 0 0 18px; padding: 0; }
+.li-check { display: block; margin: 6px 0; }
+.li-box select { max-width: 340px; }
+.li-st { padding: 1px 6px; border-radius: 4px; background: #eef3f0; }
+.li-st.ok { background: #e3f4ea; color: #0c6b37; }
+.li-st.warn { background: #fff3d6; color: #8a5a00; }
+.li-st.info { background: #e6eefb; color: #24508f; }
+.li-st.muted { background: #f0f0f0; color: #777; }
+.li-hist { list-style: none; padding-left: 0; }

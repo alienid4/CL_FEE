@@ -4,8 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>AI_FEE</title>
-    <link rel="stylesheet" href="/static/styles.css?v=v0-92-0" />
-    <link rel="stylesheet" href="/static/v2.css?v=v0-97-0" />
+    <link rel="stylesheet" href="/static/styles.css?v=v0-98-0" />
+    <link rel="stylesheet" href="/static/v2.css?v=v0-98-0" />
   </head>
   <body>
     <div id="build-badge" class="build-badge" title="前端／後端版本；對不上代表後端沒重啟或瀏覽器吃舊快取">前端 … ｜ 後端 …</div>
@@ -519,6 +519,7 @@
                 <input name="opt_budget_categories" placeholder="預算類別選項（逗號分隔）" />
                 <input name="opt_project_necessity" placeholder="專案必要性選項（逗號分隔）" />
                 <input name="contract_system_url" placeholder="公司合約系統網址；用 {code} 代表合約編號，例 https://contract.company.com/query?no={code}" title="合約細項不存在本系統：填了這個網址後，合約清單每一筆會出現「🔗 合約系統」，點了直接帶合約編號過去查。留空就不顯示連結。" />
+                <input name="pm_system_url" placeholder="專案進度系統網址；用 {code} 代表進度系統的專案編號，例 https://pm.company.com/projects?q={code}" title="填了之後，專案清單「進度系統」欄的專案編號可以點，直接帶編號過去查。只收 http:// 或 https:// 開頭；留空就不顯示連結。" />
                 <button type="submit">儲存設定</button>
                 <span class="muted" id="admin-settings-status" role="status" aria-live="polite"></span>
               </form>
@@ -671,6 +672,13 @@
                     <span class="muted" id="budget-xlsx-status" role="status" aria-live="polite"></span>
                   </div>
                   <div class="io-row"><span class="io-label">匯入</span>
+                    <span class="io-sub">預算大表＋費用項目主檔　<span class="io-file">請選：115年預算範本.xlsx／費用項目整合23.xlsx／費用合約整合(舊).xlsx</span></span>
+                    <input type="file" id="book-imp-file" accept=".xlsx" />
+                    <button type="button" id="book-imp-preview" class="secondary btn-sm">預覽</button>
+                    <span class="muted" id="book-imp-status" role="status" aria-live="polite"></span>
+                  </div>
+                  <div id="book-imp-box" class="li-box"></div>
+                  <div class="io-row"><span class="io-label">匯入</span>
                     <span class="io-sub">人數基準表　<span class="io-file">請選：費用分攤表NEW…(人數).xlsx</span></span>
                     <input type="file" id="hc-xlsx-file" accept=".xlsx" />
                     <button type="button" id="hc-xlsx-preview" class="secondary btn-sm">預覽</button>
@@ -698,6 +706,15 @@
                     <button type="button" id="proj-xlsx-commit" class="btn-sm" disabled>正式匯入</button>
                     <span class="muted" id="proj-xlsx-status" role="status" aria-live="polite"></span>
                   </div>
+                  <div class="io-row"><span class="io-label">匯入</span>
+                    <span class="io-sub">專案進度系統的專案清單　<span class="io-file">請選：進度系統「匯出」的專案清單.xlsx 或 .csv</span></span>
+                    <input type="file" id="pm-imp-file" accept=".xlsx,.csv" />
+                    <button type="button" id="pm-imp-preview" class="secondary btn-sm">預覽</button>
+                    <span class="muted" id="pm-imp-status" role="status" aria-live="polite"></span>
+                  </div>
+                  <div class="io-row"><span class="io-label">說明</span><span class="muted io-hint">工程師只在專案進度系統填進度；這裡只帶「狀態、計畫起訖」進來，綁到費用系統的專案後，專案清單的「進度系統」欄就會顯示，逾期會標出來。</span></div>
+                  <div id="pm-imp-box" class="li-box"></div>
+                  <div id="pm-links-box" class="li-box"></div>
                   <div class="io-row"><span class="io-label">匯出</span><button type="button" class="secondary btn-sm" data-export="/api/projects.csv">下載 CSV</button></div>
                 </div>
               </div>
@@ -1279,8 +1296,9 @@
         </section>
       </main>
     </div>
-    <script src="/static/app.js?v=v0-97-0"></script>
+    <script src="/static/app.js?v=v0-98-0"></script>
     <aside id="v2-drawer" class="v2-drawer" hidden aria-label="明細"></aside>
-    <script src="/static/v2.js?v=v0-97-0"></script>
+    <script src="/static/v2.js?v=v0-98-0"></script>
+    <script src="/static/legacy_import.js?v=v0-98-0"></script>
   </body>
 </html>
