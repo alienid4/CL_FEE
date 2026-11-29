@@ -1,7 +1,7 @@
 // 前端建置版本（單一來源）。每次改前端就 bump 版本號＋index.html 的 ?v=。
 // 版本號「vX.Y.Z」永遠往上加、永不重複——同一天更新多次也分得出第幾版；號碼大＝新。
 // 徽章顯示前後端版本號，對不上＝後端沒重啟，會亮警告。格式「vX.Y.Z · 日期 · 摘要」。
-const BUILD_TAG = "v0.98.0 · 2026-11-29 · 匯入進度系統清單＋預算大表";
+const BUILD_TAG = "v0.98.1 · 2026-11-29 · 進度以專案進度系統為準";
 (async () => {
   const badge = document.querySelector("#build-badge");
   if (!badge) return;
@@ -305,7 +305,10 @@ const resourceConfig = {
       { label: "實際", cls: "num", cell: (i) => `${Number(i.progress || 0)}%` },
       // 燈號改自動判定：原本讀人工欄位 rag_status，沒人填就整欄都是「—」，等於白佔一欄。
       // 現在依起訖日與完成度即時算，跟工作項、線性圖同一套規則。
-      { label: "燈號", cell: (i) => ragCell(ragOf(i)) },
+      // 已綁定專案進度系統的：舊燈號淡化，以「進度系統」欄為準（避免兩套進度，2026-11-29）
+      { label: "燈號", cell: (i) => ((pmLinksByProject[i.id] || []).length
+          ? `<span class="li-old" title="這是費用系統舊的燈號，只供參考；進度以「進度系統」欄為準">${ragCell(ragOf(i))}</span>`
+          : ragCell(ragOf(i))) },
     ],
   },
   signoff: {

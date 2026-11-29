@@ -137,7 +137,8 @@ def test_ambiguous_settlement_needs_choice(env):
 def test_commit_creates_locked_batch_and_draft_form(env):
     from app import v2_reimbursement as rm
     from app import v2_batches as bt
-    r = go(env, form_xlsx([("第一期款", 60000)]), alloc_xlsx(60000), filename="附件三.xlsx")
+    form = form_xlsx([("第一期款", 60000)])          # 同一份檔：openpyxl 存檔會寫時間，兩次產生跨秒就是不同檔
+    r = go(env, form, alloc_xlsx(60000), filename="附件三.xlsx")
     f = rm.get_form(r["form_id"])
     assert f["status"] == "draft" and f["total_amount"] == 60000 and f["net_payable"] == 60000
     assert f["payment_method"] == "transfer" and f["apply_date"] == "2026-06-02" and f["settle_month"] == "2026-05"
@@ -145,7 +146,7 @@ def test_commit_creates_locked_batch_and_draft_form(env):
     b = bt.get_batch(r["batch_id"])
     assert b["status"] == "locked" and b["basis_type"] == "headcount"
     assert {ln["unit_code"]: ln["final_amount"] for ln in b["lines"]} == {"A01": 30000, "B01": 20000, "C01": 10000}
-    p = env.preview(74, form_xlsx([("第一期款", 60000)]), alloc_xlsx(60000))
+    p = env.preview(74, form, alloc_xlsx(60000))
     assert any("已經匯入過" in e for e in p["errors"])
 
 
