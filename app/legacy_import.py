@@ -257,6 +257,9 @@ CREATE INDEX IF NOT EXISTS ix_legacy_batches_kind_sha ON legacy_import_batches(k
     store.ensure_column(conn, "budgets", "source_file", "TEXT NOT NULL DEFAULT ''")
     store.ensure_column(conn, "budgets", "budget_kind", "TEXT NOT NULL DEFAULT ''")     # expense 費用 / capex 資本
     store.ensure_column(conn, "budgets", "source_sheet", "TEXT NOT NULL DEFAULT ''")    # 從哪一種表匯進來
+    # 2026-11-30：費用項目整合表只有「組別」（處內的組），不是「單位」（部門）。另存一欄，
+    # 不塞進 unit_name，免得在「單位預算 vs 實付」跟部門混成同一層。
+    store.ensure_column(conn, "budgets", "team_name", "TEXT NOT NULL DEFAULT ''")
     store.ensure_column(conn, "contracts", "cost_item_code", "TEXT NOT NULL DEFAULT ''")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_budgets_source_key ON budgets(source_key) WHERE source_key <> ''")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_contracts_cost_item ON contracts(cost_item_code) WHERE cost_item_code <> ''")
@@ -734,7 +737,7 @@ def _parse_budget_sheets(title: str, rows: list[list[Any]], filename: str) -> tu
                 continue
             grp = _text(_cell(r, c["組別"]), 100)
             out.append({"sheet": title, "row": i, "kind": "expense", "fiscal_year": year, "source_sheet": "預算編列（費用）",
-                        "category": _text(_cell(r, c["主分類"]), 50), "unit_name": grp, "fill_dept": "",
+                        "category": _text(_cell(r, c["主分類"]), 50), "unit_name": "", "team_name": grp, "fill_dept": "",
                         "expense_detail": name, "estimator": _text(_cell(r, c["負責人"]), 50), "amount": a,
                         "note": _note([("子分類", _cell(r, c["子分類"])), ("年度差異", _cell(r, jd))])})
         return ("預算編列（費用）", out, warns, errs)
@@ -759,7 +762,7 @@ def _parse_budget_sheets(title: str, rows: list[list[Any]], filename: str) -> tu
                 continue
             grp = _text(_cell(r, c["組別"]), 100)
             out.append({"sheet": title, "row": i, "kind": "capex", "fiscal_year": year, "source_sheet": "預算編列（資本）",
-                        "category": _text(_cell(r, c["類別"]), 50), "unit_name": grp, "fill_dept": "",
+                        "category": _text(_cell(r, c["類別"]), 50), "unit_name": "", "team_name": grp, "fill_dept": "",
                         "expense_detail": name, "estimator": _text(_cell(r, c["負責窗口"]), 50), "amount": a,
                         "note": _note([("項目屬性", _cell(r, c["項目屬性"])),
                                        ("軟體資本化", _cell(r, c["軟體資本化"])), ("軟體費用化", _cell(r, c["軟體費用化"])),
@@ -892,7 +895,8 @@ def parse_book(data: bytes, filename: str = "") -> dict[str, Any]:
     seen: dict[str, tuple[str, int]] = {}
     occ: dict[str, int] = {}
     for b in budgets:
-        base = f"{b['source_sheet']}|{b['fiscal_year']}|{_norm(b['unit_name'])}|{_norm(b['expense_detail'])}"
+        b.setdefault("team_name", "")
+        base = f"{b['source_sheet']}|{b['fiscal_year']}|{_norm((b['unit_name'] or '').strip() or b.get('team_name', ''))}|{_norm(b['expense_detail'])}"
         occ[base] = occ.get(base, 0) + 1
         key = base if occ[base] == 1 else f"{base}#{occ[base]}"
         if occ[base] > 1:
@@ -915,8 +919,8 @@ def parse_book(data: bytes, filename: str = "") -> dict[str, Any]:
             "total_mismatch": mismatch}
 
 
-BUDGET_FIELDS = ("category", "unit_name", "fill_dept", "expense_detail", "estimator", "amount", "fiscal_year", "note")
-BUDGET_LABEL = {"category": "類別", "unit_name": "單位", "fill_dept": "填寫部門", "expense_detail": "名稱",
+BUDGET_FIELDS = ("category", "unit_name", "team_name", "fill_dept", "expense_detail", "estimator", "amount", "fiscal_year", "note")
+BUDGET_LABEL = {"category": "類別", "unit_name": "單位", "team_name": "組別", "fill_dept": "填寫部門", "expense_detail": "名稱",
                 "estimator": "負責人", "amount": "金額", "fiscal_year": "年度", "note": "說明"}
 CONTRACT_FIELDS = ("vendor_name", "vendor_tax_id", "payment_method", "amount", "start_date", "end_date",
                    "group_name", "owner", "note", "status")
@@ -1018,7 +1022,8 @@ def _book_build(conn, parsed: dict[str, Any]) -> dict[str, Any]:
     scope = {(b["source_sheet"], str(b["fiscal_year"])) for b in parsed["budgets"]}
     keys = {b["source_key"] for b in parsed["budgets"]}
     missing = [{"id": o["id"], "budget_code": o["budget_code"], "expense_detail": o["expense_detail"],
-                "unit_name": o["unit_name"], "amount": o["amount"], "fiscal_year": o["fiscal_year"]}
+                "unit_name": o["unit_name"], "team_name": o.get("team_name") or "",
+                "amount": o["amount"], "fiscal_year": o["fiscal_year"]}
                for o in exist_b.values()
                if o["source_key"] not in keys and (o.get("source_sheet") or "", str(o.get("fiscal_year"))) in scope
                and o.get("status") != "disabled"]

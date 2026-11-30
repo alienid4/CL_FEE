@@ -237,6 +237,9 @@ def test_health_openapi_and_web(tmp_path):
 
 def test_dev_console_status_and_allowlisted_dry_run(tmp_path):
     with client_for(tmp_path) as client:
+        assert client.get("/api/dev-console/status").status_code == 403      # 2026-11-30 起只限 admin
+        client.post("/api/auth/logout")
+        assert client.post("/api/auth/login", json={"username": "admin", "password": "T3st!Pass"}).status_code == 200
         status_response = client.get("/api/dev-console/status")
         assert status_response.status_code == 200
         payload = status_response.json()["data"]

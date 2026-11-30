@@ -10,10 +10,12 @@ import secrets
 import sqlite3
 import subprocess
 import time
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi import Path as FPath
+
+from . import auto_backup
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -953,6 +955,15 @@ class SettingsPatch(BaseModel):
     opt_wbs_standard_items: str | None = None
     contract_system_url: str | None = None
     pm_system_url: str | None = Field(default=None, max_length=500)
+    # 自動備份（2026-11-30）：啟用 1/0、每天幾點（0～23）、保留幾天（1～365）
+    auto_backup_enabled: Literal["0", "1"] | None = None
+    auto_backup_hour: int | None = Field(default=None, ge=0, le=23)
+    auto_backup_keep_days: int | None = Field(default=None, ge=1, le=365)
+
+    @field_validator("auto_backup_hour", "auto_backup_keep_days", "auto_backup_enabled", mode="before")
+    @classmethod
+    def _blank_is_none(cls, v: Any) -> Any:
+        return None if isinstance(v, str) and not v.strip() else v
 
 
 class PmLinkIn(BaseModel):
@@ -1005,6 +1016,7 @@ SETTINGS_PUBLIC_KEYS = [
     "opt_budget_categories", "opt_project_necessity", "opt_project_level", "opt_project_rag",
     "opt_contract_type", "opt_person_groups", "opt_contract_locations",
     "opt_wbs_standard_items", "contract_system_url", "pm_system_url",
+    "auto_backup_enabled", "auto_backup_hour", "auto_backup_keep_days",
 ]
 
 # 主檔選項預設（後台未設定時採用）
@@ -1042,7 +1054,7 @@ CSV_COLUMNS: dict[str, list[tuple[str, str]]] = {
 
 # 後端建置日期／標記（單一來源）：由 /health 回傳，前端徽章拿來跟自己的版本比對。
 # 每次改後端就 bump；若前端徽章顯示的後端日期不對，代表 uvicorn 沒重啟。
-BACKEND_BUILD = "v0.98.2 · 2026-11-29 · 修 5 個高嚴重度問題（清單上限、費用區段、交接權限、帳號登入、啟動密碼）"
+BACKEND_BUILD = "v0.99.0 · 2026-11-30 · 修 4 個中嚴重度問題＋Red Hat 一鍵安裝與升級"
 
 # 試辦免密碼登入：預設關（測試維持嚴格密碼驗證）；上線試辦的伺服器用環境變數 PILOT_PASSWORDLESS=1 打開。
 # 打開後，內建帳號（ap01~ap04/admin）從下拉選單選角色即可登入、不需密碼。僅供 localhost 試辦，勿用於正式環境。
@@ -1319,7 +1331,9 @@ def auth_user_payload(username: str) -> dict[str, Any]:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     initialize_database()
+    auto_backup.start()
     yield
+    auto_backup.stop()
 
 
 async def bind_actor(request: Request) -> None:
@@ -1403,6 +1417,7 @@ def create_app() -> FastAPI:
             "version": "0.2.0-fresh",
             "build": BACKEND_BUILD,
             "database": {"type": "sqlite", "path": settings.database_path},
+            "backup": auto_backup.health(),     # 給監控：上次成功備份時間、最近有沒有失敗
         }
 
     @app.get("/api/auth/options")
@@ -1589,6 +1604,11 @@ def create_app() -> FastAPI:
         vals = store_get_settings(SETTINGS_PUBLIC_KEYS)
         vals["smtp_password_set"] = bool(store_get_settings(["smtp_password"])["smtp_password"])
         vals["allow_db_reset"] = get_settings().allow_db_reset
+        cfg = auto_backup.config()      # 沒設過的帶預設值，順便給上次備份結果與位置（唯讀）
+        vals["auto_backup_enabled"] = "1" if cfg["enabled"] else "0"
+        vals["auto_backup_hour"] = str(cfg["hour"])
+        vals["auto_backup_keep_days"] = str(cfg["keep_days"])
+        vals["auto_backup_status"] = {k: cfg[k] for k in ("last_at", "last_file", "last_error", "dir", "running")}
         return vals
 
     @app.get("/api/admin/settings")
@@ -1598,6 +1618,9 @@ def create_app() -> FastAPI:
     @app.patch("/api/admin/settings")
     def admin_patch_settings(payload: SettingsPatch) -> dict[str, Any]:
         data = payload.model_dump(exclude_unset=True)
+        for k in ("auto_backup_hour", "auto_backup_keep_days", "auto_backup_enabled"):
+            if k in data and data[k] is None:
+                data.pop(k)                 # 空白＝不改，不要把設定清成空的
         if data.get("smtp_password") == "":
             data.pop("smtp_password")  # 空＝不動密碼（避免誤清）
         url = (data.get("pm_system_url") or "").strip()
@@ -1618,6 +1641,17 @@ def create_app() -> FastAPI:
             return ok(send_test(str(payload.get("to", "")).strip()))
         except OSError as exc:
             raise HTTPException(status_code=502, detail=f"寄信失敗：{exc}") from exc
+
+    @app.post("/api/admin/backup-now")
+    def admin_backup_now() -> dict[str, Any]:
+        r = auto_backup.run_backup()
+        if r.get("busy"):
+            raise HTTPException(status_code=409, detail=r["error"])
+        if not r["ok"]:
+            raise HTTPException(status_code=500, detail=f"備份失敗：{r['error']}")
+        r["status"] = {k: v for k, v in auto_backup.config().items()
+                       if k in ("last_at", "last_file", "last_error", "dir", "running")}
+        return ok(r)
 
     @app.get("/api/admin/backup", include_in_schema=False)
     def admin_backup() -> FileResponse:
@@ -1707,12 +1741,24 @@ def create_app() -> FastAPI:
         except LookupError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    def _require_admin(request: Request) -> dict[str, Any]:
+        who = get_account(_verify_session(request.cookies.get(AUTH_COOKIE_NAME, "")) or "") or {}
+        if who.get("role_code") != "admin" or who.get("disabled"):
+            raise HTTPException(status_code=403, detail="只有系統管理員可以使用維運指令。")
+        return who
+
+    # 2026-11-30：維運指令會列出／執行伺服器上的腳本，狀態與執行（含試跑）都只限系統管理員；
+    # 正式環境（APP_ENV=production，Red Hat 安裝程式預設）不能真正執行，只能試跑。
     @app.get("/api/dev-console/status")
-    def dev_console_status() -> dict[str, Any]:
+    def dev_console_status(request: Request) -> dict[str, Any]:
+        _require_admin(request)
         return ok(console_status())
 
     @app.post("/api/dev-console/run")
-    def dev_console_run(payload: DevConsoleRunIn) -> dict[str, Any]:
+    def dev_console_run(payload: DevConsoleRunIn, request: Request) -> dict[str, Any]:
+        _require_admin(request)
+        if not payload.dry_run and get_settings().app_env == "production":
+            raise HTTPException(status_code=403, detail="正式環境不能從網頁執行維運指令；請在主機上由系統管理員執行。")
         try:
             return ok(run_console_command(payload.command_id, payload.dry_run))
         except KeyError as exc:

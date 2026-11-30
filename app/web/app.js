@@ -1,7 +1,7 @@
 // 前端建置版本（單一來源）。每次改前端就 bump 版本號＋index.html 的 ?v=。
 // 版本號「vX.Y.Z」永遠往上加、永不重複——同一天更新多次也分得出第幾版；號碼大＝新。
 // 徽章顯示前後端版本號，對不上＝後端沒重啟，會亮警告。格式「vX.Y.Z · 日期 · 摘要」。
-const BUILD_TAG = "v0.98.2 · 2026-11-29 · 修 5 個高嚴重度問題";
+const BUILD_TAG = "v0.99.0 · 2026-11-30 · 中嚴重度修正＋Red Hat 安裝";
 (async () => {
   const badge = document.querySelector("#build-badge");
   if (!badge) return;
@@ -269,7 +269,7 @@ const resourceConfig = {
       { label: "預算編號", cell: (i) => `<strong>${escapeHtml(i.budget_code)}</strong>` },
       { label: "金額", cls: "num", cell: (i) => `${money(i.amount)} 元` },
       { label: "分類", cell: (i) => escapeHtml(valueOrDash(i.category)) },
-      { label: "單位／年度", cell: (i) => `<span class="muted">${escapeHtml(valueOrDash(i.unit_name))}｜${escapeHtml(valueOrDash(i.fiscal_year))}</span>` },
+      { label: "單位／年度", cell: (i) => `<span class="muted">${escapeHtml(valueOrDash(budgetUnitLabel(i)))}｜${escapeHtml(valueOrDash(i.fiscal_year))}</span>` },
       { label: "狀態", cell: (i) => statusChip(i.status) },
       { label: "年度費用", cell: (i) => `<button type="button" class="secondary btn-sm" data-annual="${i.id}">比較</button>` },
       { label: "共同費用", cell: (i) => `<button type="button" class="secondary btn-sm" data-alloc-view="${i.id}">分攤</button>` },
@@ -378,6 +378,13 @@ function escapeHtml(value) {
 
 function valueOrDash(value) {
   return value === null || value === undefined || value === "" ? "-" : value;
+}
+
+// 預算的單位：有單位顯示單位；大表匯入只有組別的，標成「組別：X」（2026-11-30）
+function budgetUnitLabel(b) {
+  if (b && String(b.unit_name || "").trim()) return b.unit_name;
+  if (b && String(b.team_name || "").trim()) return `組別：${b.team_name}`;
+  return "";
 }
 
 // 系統編號：案件領「西元年+四位流水號」，各階段用同尾碼＋功能碼組成(12碼無連字號)，做跨階段勾稽
@@ -3052,7 +3059,7 @@ async function loadCaseTrace(caseId, focusCard = "") {
           ${chip("付款", n(d.payments), t.payment_amount)}
         </div>
         <div class="trace-lists">
-          <div class="trace-card" data-trace-card="budget"><h4>預算 <span class="trace-card-count">${n(d.budgets)}</span></h4><ul class="note-list">${listOf(d.budgets, "budget", (b) => `<strong>${escapeHtml(b.budget_code)}</strong> ${escapeHtml(valueOrDash(b.unit_name))}｜${money(b.amount)} 元`, "無關聯預算——在「預算」模組把它關聯到本案件")}</ul></div>
+          <div class="trace-card" data-trace-card="budget"><h4>預算 <span class="trace-card-count">${n(d.budgets)}</span></h4><ul class="note-list">${listOf(d.budgets, "budget", (b) => `<strong>${escapeHtml(b.budget_code)}</strong> ${escapeHtml(valueOrDash(budgetUnitLabel(b)))}｜${money(b.amount)} 元`, "無關聯預算——在「預算」模組把它關聯到本案件")}</ul></div>
           <div class="trace-card" data-trace-card="project"><h4>專案 <span class="trace-card-count">${n(d.projects)}</span></h4><ul class="note-list">${listOf(d.projects, "project", (p) => `<strong>${escapeHtml(p.project_code)}</strong> ${escapeHtml(p.project_name || "")}｜${escapeHtml(labelStatus(p.status))}`, "無關聯專案")}</ul></div>
           <div class="trace-card" data-trace-card="signoff"><h4>簽呈 <span class="trace-card-count">${n(d.signoffs)}</span></h4><ul class="note-list">${listOf(d.signoffs, "signoff", (s) => `<strong>${escapeHtml(s.signoff_code)}</strong> ${escapeHtml(s.subject || "")}｜${money(s.amount)} 元｜${escapeHtml(labelStatus(s.status))}${s.attachment_ref ? "｜" + attachmentLink(s.attachment_ref) : ""}`, "無關聯簽呈——在「簽呈」模組把它關聯到本案件")}</ul></div>
           <div class="trace-card" data-trace-card="purchase"><h4>費用 <span class="trace-card-count">${n(d.purchases)}</span></h4><ul class="note-list">${listOf(d.purchases, "purchase", (p) => `<strong>${escapeHtml(p.purchase_code)}</strong> ${escapeHtml(p.item_name || "")}｜廠商 ${escapeHtml(valueOrDash(p.vendor_name))}｜${money(p.amount)} 元${sourceTag("簽呈", p.signoff_id, d.signoffs, "signoff_code")}`, "無關聯費用")}</ul></div>
@@ -4162,7 +4169,8 @@ async function loadUnitBva() {
   }
   const fmt = (n) => Number(n || 0).toLocaleString();
   const rows = data.rows || [];
-  const lines = rows.map((r) => {
+  // 2026-11-30：部門跟「組別」（費用項目整合表只有組別、沒有部門）分兩段，各自小計，不混成同一層
+  const rowHtml = (r) => {
     const usage = r.usage_pct == null ? "—" : `${r.usage_pct}%`;
     const over = r.over ? ' <span class="badge danger">超支</span>' : "";
     return `<tr${r.over ? ' class="over-budget"' : ""}>
@@ -4173,7 +4181,21 @@ async function loadUnitBva() {
       <td class="num">${fmt(r.remaining)}</td>
       <td class="num">${usage}${over}</td>
     </tr>`;
-  });
+  };
+  const subtotal = (label, rs) => {
+    const s = rs.reduce((a, r) => ({ b: a.b + (r.budget || 0), p: a.p + (r.paid || 0), q: a.q + (r.pending || 0) }), { b: 0, p: 0, q: 0 });
+    return `<tr class="total-row muted"><td>${label}</td><td class="num">${fmt(s.b)}</td><td class="num">${fmt(s.p)}</td>
+      <td class="num">${fmt(s.q)}</td><td class="num">${fmt(s.b - s.p)}</td><td class="num">${s.b ? `${Math.round((s.p / s.b) * 100)}%` : "—"}</td></tr>`;
+  };
+  const unitRows = rows.filter((r) => r.level !== "team");
+  const teamRows = rows.filter((r) => r.level === "team");
+  const lines = unitRows.map(rowHtml);
+  if (teamRows.length) {
+    if (unitRows.length) lines.push(subtotal("部門小計", unitRows));
+    lines.push(`<tr><td colspan="6"><strong>依組別</strong> <span class="muted">（費用項目整合表匯入的預算只有組別、沒有部門，另列在這裡；不算在上面的部門裡）</span></td></tr>`);
+    lines.push(...teamRows.map(rowHtml));
+    lines.push(subtotal("組別小計", teamRows));
+  }
   const ua = data.unattributed || {};
   if ((ua.paid || 0) || (ua.pending || 0)) {
     lines.push(`<tr>
@@ -4506,7 +4528,7 @@ async function loadCioDrill(caseId) {
       .map((doc) => `<li>${escapeHtml(doc.file_name)} ｜ ${escapeHtml(labelStatus(doc.status || "active"))}</li>`)
       .join("") || `<li class="muted">無文件</li>`;
     const budgets = (d.budgets || [])
-      .map((b) => `<li><strong>${escapeHtml(b.budget_code)}</strong> ${escapeHtml(valueOrDash(b.category))} ｜ ${escapeHtml(valueOrDash(b.unit_name))} ｜ 金額：${money(b.amount)} 元</li>`)
+      .map((b) => `<li><strong>${escapeHtml(b.budget_code)}</strong> ${escapeHtml(valueOrDash(b.category))} ｜ ${escapeHtml(valueOrDash(budgetUnitLabel(b)))} ｜ 金額：${money(b.amount)} 元</li>`)
       .join("") || `<li class="muted">無關聯預算</li>`;
     const signoffs = (d.signoffs || [])
       .map((s) => `<li><strong>${escapeHtml(s.signoff_code)}</strong> ${escapeHtml(s.subject || "")} ｜ 申請人：${escapeHtml(valueOrDash(s.applicant))} ｜ 金額：${money(s.amount)} 元 ｜ ${escapeHtml(labelStatus(s.status))}</li>`)
@@ -4603,9 +4625,11 @@ async function loadAdminConsole() {
   if (!form) return;
   if (!currentUser || currentUser.role_code !== "admin") return;
   const s = (await api("/api/admin/settings")).data || {};
-  for (const k of ["smtp_host", "smtp_port", "smtp_user", "smtp_from", "email_map", "notify_enabled", "contract_system_url", "pm_system_url"]) {
+  for (const k of ["smtp_host", "smtp_port", "smtp_user", "smtp_from", "email_map", "notify_enabled", "contract_system_url", "pm_system_url",
+    "auto_backup_enabled", "auto_backup_hour", "auto_backup_keep_days"]) {
     if (form.elements[k]) form.elements[k].value = s[k] ?? "";
   }
+  showBackupStatus(s.auto_backup_status);
   if (form.elements.smtp_password) form.elements.smtp_password.placeholder = s.smtp_password_set ? "已設定（留空＝不變更）" : "SMTP 密碼（留空＝不變更）";
   const resetWrap = document.querySelector("#admin-db-reset-wrap");
   if (resetWrap) resetWrap.hidden = !s.allow_db_reset;
@@ -6903,10 +6927,16 @@ cases.addEventListener("click", async (event) => {
       const moved = Object.entries(res.moved || {}).map(([k, n]) => `${MERGE_TABLE_LABEL[k] || k} ${n} 筆`).join("、");
       window.alert(`已併入 ${target.label}。${moved ? `\n一併轉過去的資料：${moved}` : "\n這件申請底下還沒有資料要轉。"}`);
     }
+    // 2026-11-30：停用／刪除案件前先確認（原本按了就直接送出）
+    const cItem = (caseCache || []).find((x) => String(x.id) === String(id));
+    const cLabel = (cItem ? `${cItem.case_code || ""} ${cItem.title || ""}`.trim() : "") || `#${id}`;
     if (action === "disable") {
+      if (!window.confirm(`確定停用「${cLabel}」？停用後不再出現在清單，可再啟用。`)) return;
       await api(`/api/cases/${id}/disable`, { method: "POST" });
     }
     if (action === "delete") {
+      if (!window.confirm(`確定刪除「${cLabel}」？此動作無法復原。`)) return;
+      if (!window.confirm(`再次確認：真的要永久刪除「${cLabel}」嗎？`)) return;
       await api(`/api/cases/${id}`, { method: "DELETE" });
     }
   } catch (error) {
@@ -7172,6 +7202,37 @@ document.querySelector("#search-close")?.addEventListener("click", () => {
   if (globalSearch) globalSearch.value = "";
   if (searchResults) { searchResults.hidden = true; searchResults.innerHTML = ""; }
   closeSearchPanel();
+});
+
+// 自動備份狀態（2026-11-30）：上次備份時間、檔名、錯誤、存放位置（位置由服務的環境變數 BACKUP_DIR 決定，這裡唯讀）
+function showBackupStatus(st) {
+  const el = document.querySelector("#admin-backup-status");
+  if (!el || !st) return;
+  const last = st.last_at ? `上次備份：${escapeHtml(st.last_at)}（${escapeHtml(st.last_file)}）` : "還沒有備份過";
+  const err = st.last_error ? `<br><span class="badge warn">最近一次失敗：${escapeHtml(st.last_error)}</span>` : "";
+  el.innerHTML = `${last}${err}<br>存放位置：${escapeHtml(st.dir)}（要換位置：Red Hat 上改 /opt/clfee/clfee.env 的 BACKUP_DIR，再跑 sudo bash deploy/linux/install.sh --repair；建議同時把這個資料夾納入公司備份或定期複製到別台）`;
+}
+
+document.querySelector("#admin-backup-now")?.addEventListener("click", async (event) => {
+  const btn = event.currentTarget;
+  const el = document.querySelector("#admin-backup-status");
+  btn.disabled = true;
+  const before = el ? el.innerHTML : "";
+  if (el) el.textContent = "備份中…";
+  try {
+    const r = (await api("/api/admin/backup-now", { method: "POST" })).data || {};
+    showBackupStatus(r.status);
+    if (el) el.insertAdjacentHTML("afterbegin", `<span class="badge">剛剛備份好：${escapeHtml(r.file || "")}</span><br>`);
+    if (r.removed && r.removed.length && el) el.insertAdjacentHTML("beforeend", `<br>已刪除超過保留天數的舊備份 ${r.removed.length} 份`);
+  } catch (error) {
+    // 失敗時保留原本的狀態（上次成功時間、位置），把錯誤加在最上面
+    if (el) {
+      if (el.textContent === "備份中…") el.innerHTML = before;
+      el.insertAdjacentHTML("afterbegin", `<span class="badge warn">${escapeHtml(error.message)}</span><br>`);
+    }
+  } finally {
+    btn.disabled = false;
+  }
 });
 
 document.querySelector("#admin-settings-form")?.addEventListener("submit", async (event) => {

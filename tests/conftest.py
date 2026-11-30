@@ -18,4 +18,6 @@ for _u in ("AP01", "AP02", "AP03", "AP04", "AP05", "AP06", "ADMIN"):
 # 加上 _load_dotenv 是 setdefault，所以這裡先佔住就不會被 .env 覆寫。
 # 專門測免密碼的 test_passwordless_login.py 自己會把它設成 1，不受影響。
 os.environ.setdefault("PILOT_PASSWORDLESS", "0")
+# 自動備份執行緒在測試裡不啟動（各測試換不同資料庫，背景執行緒會備到別人的庫）
+os.environ.setdefault("AUTO_BACKUP", "0")
 

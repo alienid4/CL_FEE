@@ -5145,12 +5145,15 @@ def unit_budget_vs_actual(fiscal_year: int | None = None) -> dict[str, Any]:
             _add_year(r["y"])
 
         # 預算：依單位加總
-        bsql = "SELECT unit_name, COALESCE(SUM(amount),0) AS s FROM budgets WHERE status <> 'disabled'"
+        # 沒填單位、只有組別（大表匯入）的預算標成「組別：X」，不跟部門混在同一層
+        ucol = ("CASE WHEN trim(COALESCE(unit_name,'')) <> '' THEN trim(unit_name) "
+                "WHEN trim(COALESCE(team_name,'')) <> '' THEN '組別：' || trim(team_name) ELSE '' END")
+        bsql = f"SELECT {ucol} AS unit_name, COALESCE(SUM(amount),0) AS s FROM budgets WHERE status <> 'disabled'"
         bp: list[Any] = []
         if fiscal_year is not None:
             bsql += " AND fiscal_year = ?"
             bp.append(fiscal_year)
-        bsql += " GROUP BY unit_name"
+        bsql += f" GROUP BY {ucol}"
         budget_by_unit: dict[str, float] = {}
         for r in conn.execute(bsql, bp):
             unit = (r["unit_name"] or "").strip() or UNFILLED
@@ -5159,7 +5162,7 @@ def unit_budget_vs_actual(fiscal_year: int | None = None) -> dict[str, Any]:
         # 案 → 單位：取該案（不限年度）第一筆非停用預算的 unit_name（空白也算，落到「未填單位」）
         case_unit: dict[int, str] = {}
         for r in conn.execute(
-            "SELECT case_id, unit_name FROM budgets "
+            f"SELECT case_id, {ucol} AS unit_name FROM budgets "
             "WHERE status <> 'disabled' AND case_id IS NOT NULL ORDER BY id"
         ):
             cid = r["case_id"]
@@ -5200,6 +5203,7 @@ def unit_budget_vs_actual(fiscal_year: int | None = None) -> dict[str, Any]:
         pending = pending_by_unit.get(u, 0.0)
         rows.append({
             "unit": u,
+            "level": "team" if u.startswith("組別：") else "unit",   # 組別（處內的組）跟部門分兩段顯示
             "budget": budget,
             "paid": paid,
             "pending": pending,

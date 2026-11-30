@@ -279,7 +279,8 @@
       cols = [
         { k: "no", label: "項次", num: true }, { k: "sheet", label: "工作表" }, { k: "row", label: "原檔列", num: true },
         { k: "fiscal_year", label: "年度", num: true }, { k: "kind", label: "種類", cell: (r) => (r.kind === "capex" ? "資本" : "費用") },
-        { k: "category", label: "類別" }, { k: "unit_name", label: "單位／組別" }, { k: "expense_detail", label: "名稱" },
+        { k: "category", label: "類別" }, { k: "unit_name", label: "單位／組別", cell: (r) => escapeHtml(r.unit_name || (r.team_name ? `組別：${r.team_name}` : "")),
+          sort: (r) => r.unit_name || r.team_name || "" }, { k: "expense_detail", label: "名稱" },
         { k: "estimator", label: "負責人" }, { k: "amount", label: "金額", num: true, cell: (r) => fmt(r.amount) },
         { k: "case", label: "歸到案件", cell: caseCell, sort: (r) => (r.case ? r.case.code : "") },
         { k: "diffs", label: "變動／提醒", cell: (r) => escapeHtml((r.diffs || []).join("；"))
@@ -288,7 +289,8 @@
     } else if (g.src === "missing_budgets") {
       cols = [
         { k: "no", label: "項次", num: true }, { k: "budget_code", label: "預算編號" }, { k: "fiscal_year", label: "年度" },
-        { k: "unit_name", label: "單位／組別" }, { k: "expense_detail", label: "名稱" },
+        { k: "unit_name", label: "單位／組別", cell: (r) => escapeHtml(r.unit_name || (r.team_name ? `組別：${r.team_name}` : "")),
+          sort: (r) => r.unit_name || r.team_name || "" }, { k: "expense_detail", label: "名稱" },
         { k: "amount", label: "金額", num: true, cell: (r) => fmt(r.amount) },
         { k: "x", label: "", cell: (r) => `<button type="button" class="secondary btn-sm" data-bk-disable="${num(r.id)}" title="新版預算表已經刪掉這一筆：停用後不再算進總額（可以再啟用）">停用</button>` },
       ];

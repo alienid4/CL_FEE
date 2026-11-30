@@ -1,0 +1,19 @@
+# Red Hat 正式機用（2026-11-30）。版本跟 requirements-runtime.txt 一致；
+# 差別只在 uvicorn 不裝 [standard]（那組有 uvloop、httptools 等要編譯的套件，內網離線裝不了，
+# 一般內網用量不需要）。改版本時兩份一起改，並重抓 wheels/（見 deploy/linux/README.md）。
+fastapi==0.136.1
+uvicorn==0.46.0
+starlette==1.0.0
+pydantic==2.13.4
+openpyxl==3.1.5
+# 間接依賴也鎖死（2026-11-30 裁判建議）：重抓 wheels 時版本不會漂，稽核比得出來
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+click==8.5.1
+et-xmlfile==2.0.0
+h11==0.16.0
+idna==3.20
+pydantic-core==2.46.4
+typing-extensions==4.16.0
+typing-inspection==0.4.5
