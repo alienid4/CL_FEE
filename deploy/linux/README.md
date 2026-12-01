@@ -3,17 +3,45 @@
 適用：Red Hat 9 系列（RHEL／Rocky／Alma），內網離線也可以裝。
 裝好後是開機自動啟動的服務 `clfee`，預設 port **8030**。同台 WEBIT（3000／8081）、ProjectApp（3333）的 port 會被擋下來，不會撞到。
 
+## 主機沒有外網時（.14 就是）：用跳板機一鍵推
+
+1. 把 `deploy/jump/` 裡的 `clfee_push.bat`、`clfee_push.ps1` 放到跳板機的同一個資料夾。跳板機要能上 GitHub，也要能 ssh 到主機。
+2. 點兩下 `clfee_push.bat`：
+   - 第一次會問主機 IP，之後就記住。要換主機，刪掉同資料夾的 `clfee_push.conf`。
+   - 動主機前會列出「目標主機、要裝的版本、commit」，打 Y 才繼續。
+   - 每次都會問一次 root 密碼，由 ssh 自己問，程式碰不到密碼。
+3. 它會：
+   - 查 GitHub 上最新的 commit，就下載那一版（下載途中有人推新版也不會混到）。用 Windows 內建的 tar 確認壓縮檔完整。
+   - 傳到主機後，比對主機收到的跟跳板機下載的一模一樣（SHA256），再解開。注意：這只證明傳輸沒壞，不證明 GitHub 上的內容可信；內容是否可信，靠的是只有開發者能推 main。
+   - 主機沒裝過就跑 `install.sh`；裝過就跑 `update.sh`；裝到一半壞掉（有設定檔但沒有程式）就跑 `install.sh --repair`。
+   - 完整輸出另存在主機的 `/root/clfee_push_last.log`；部署紀錄會寫進這次的 commit。
+4. 第一次裝好後，在主機上看密碼：`cat /root/clfee_初始密碼_*.txt`。
+
+其他用法（在跳板機的命令列執行）：
+- **只檢查、不改任何東西**：`powershell -File clfee_push.ps1 -Check`。第一次上新主機前先跑一次，會看 Python、磁碟、port、SELinux、防火牆。
+- **裝指定版本**（例如退回舊版）：`powershell -File clfee_push.ps1 -Branch <commit 或 tag>`。退版時，主機上的 update.sh 會先擋下來，要人確認。
+- 主機指紋：第一次連會記下來；之後指紋變了，ssh 會直接擋下，避免連到冒充的主機。
+- 部署紀錄會記下操作的人，也就是跳板機上的 Windows 帳號和電腦名稱。
+
+之後每次升級都一樣，點兩下就好。下面「第一次安裝」「升級」是主機自己能上 GitHub 時的做法。
+
 ## 第一次安裝（一鍵）
 
 ```bash
 git clone https://github.com/alienid4/CL_FEE.git      # 或把整包下載解開
 cd CL_FEE
+sudo bash deploy/linux/install.sh --check           # 先檢查這台能不能裝（什麼都不改）
 sudo bash deploy/linux/install.sh                   # 要換 port：--port 8031
 ```
 
 安裝程式會自己做完：
 1. 檢查以下三件事：
-   - Python 3.11 或 3.12。找不到時請系統管理員 `dnf install -y python3.11`，或用 `--python <路徑>` 指定。
+   - Python 3.11 或 3.12，依序找：
+     1. 系統的 python3.11／3.12；
+     2. 同台 WEBIT3 自帶的可攜式 Python（`/opt/webit3/runtime`），找到就**複製一份**到 `/opt/clfee/runtime` 自己用。
+        - 為了安全，來源裡只要有任何檔案不是 root 擁有、或別人可以改，就不複製。Conda 版、超過 800MB、複製後還連回原處的，也不採用。
+        - 這份不會跟著 dnf 更新安全修補。系統管理員裝好 python3.11 後，跑 `install.sh --repair` 就會改用系統版；
+     3. 都沒有就停下來，請系統管理員 `dnf install -y python3.11`，或用 `--python <路徑>` 指定。
    - 磁碟空間夠不夠。
    - port 有沒有被占用。
 2. 建系統帳號 `clfee`，資料夾在 `/opt/clfee/{app,data,backups,logs}`。

@@ -11,6 +11,8 @@ LOCK_FILE="/run/lock/clfee-deploy.lock"
 DEPLOY_LOG="$BASE/logs/deploy.log"
 DEFAULT_PORT=8030
 RESERVED_PORTS="3000 3333 8081"           # 同台 WEBIT（3000/8081）、ProjectApp（3333）在用
+RUNTIME="$BASE/runtime"                   # 系統沒有 3.11/3.12 時，複製一份可攜式 Python 放這裡（自己的一份，不跟別的系統共用）
+PY_SOURCES="${CLFEE_PY_SOURCES:-/opt/webit3/runtime}"   # 可以拿來複製的可攜式 Python（.14 上 WEBIT3 自帶 3.11）
 export PYTHONUTF8=1                       # requirements 檔有中文註解，不管系統語系都用 UTF-8 讀
 umask 027
 
@@ -43,7 +45,7 @@ ver_lt() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head
 # 第 1 個參數：使用者用 --python 指定的路徑（可空）。
 find_python() {
   local p cands
-  if [ -n "${1:-}" ]; then cands="$1"; else cands="python3.11 python3.12 /usr/bin/python3"; fi
+  if [ -n "${1:-}" ]; then cands="$1"; else cands="${CLFEE_PY_CANDS:-python3.11 python3.12 /usr/bin/python3} $RUNTIME/bin/python3.11 $RUNTIME/bin/python3.12"; fi
   for p in $cands; do
     command -v "$p" >/dev/null 2>&1 || continue
     p="$(command -v "$p")"
@@ -51,6 +53,76 @@ find_python() {
       echo "$p"; return 0
     fi
   done
+  return 1
+}
+
+# 系統沒有合用的 Python：從同台的可攜式 Python（WEBIT3 自帶的）「複製一份」到 $RUNTIME。
+# 是複製不是借用：之後 WEBIT3 升級、換掉或移除它的 Python，都不影響費用系統。
+# 只是備援：這份不會跟著 dnf 更新，系統管理員裝好 python3.11 後跑 install.sh --repair 就改用系統版。
+# 成功時 stdout 印出新 Python 的路徑；每個不採用的原因印到 stderr。
+RUNTIME_MAX_MB=800
+fix_links() {
+  local top l t
+  top="$(readlink -f "$1")"
+  while IFS= read -r l; do
+    t="$(readlink -f "$l" 2>/dev/null)"
+    case "$t" in "$top"/*) continue ;; esac
+    if [ -n "$t" ] && [ -e "$t" ]; then rm -f "$l" && cp -RL "$t" "$l" || return 1
+    else rm -f "$l"; fi
+  done < <(find "$1" -type l)
+}
+# 列出可以複製的可攜式 Python（只看不動：不執行它、不寫任何東西）。每行：python路徑<TAB>來源實際路徑
+runtime_candidates() {
+  local src real py root bad mb
+  for src in $PY_SOURCES; do
+    [ -d "$src" ] || continue
+    real="$(readlink -f "$src")"
+    while IFS= read -r py; do
+      root="$(dirname "$(dirname "$py")")"         # .../bin/python3.11 → 上兩層是這套 Python 的根目錄
+      [ -f "$root/pyvenv.cfg" ] && continue        # venv 不是完整的 Python，複製了還是會連回原處
+      [ -d "$root/conda-meta" ] && { warn "$root 是 Conda 版 Python（授權另計），不複製"; continue; }
+      # root 要執行它，所以整棵樹必須是 root 擁有、別人不能改（不然同台其他系統被入侵就能借機拿到 root）
+      bad="$(find "$root" \( ! -user root -o -perm /022 \) ! -type l -print -quit 2>/dev/null)"
+      [ -n "$bad" ] && { warn "$root 裡有不是 root 擁有、或別人可以改的檔（$bad），為了安全不複製"; continue; }
+      mb=$(( $(du -sk "$root" | awk '{print $1}') / 1024 ))
+      [ "$mb" -le "$RUNTIME_MAX_MB" ] || { warn "$root 有 $mb MB，超過 $RUNTIME_MAX_MB MB，看起來不只是 Python，不複製"; continue; }
+      printf '%s\t%s\n' "$py" "$real"
+    done < <(find -H "$real" -maxdepth 4 \( -type f -o -type l \) \( -name python3.11 -o -name python3.12 \) -path '*/bin/*' 2>/dev/null | sort)
+  done
+}
+
+copy_runtime() {
+  local py real root newpy
+  while IFS=$'\t' read -r py real; do
+      root="$(dirname "$(dirname "$py")")"
+      rm -rf "$RUNTIME.new"
+      # 照原樣複製（不帶原本的擁有者與 SELinux 標籤，之後重設），再處理捷徑：
+      # 指向自己裡面的保留；指向外面的換成實體檔（跟來源再無關聯）；指向不存在的刪掉
+      cp -RP "$root" "$RUNTIME.new" || { warn "複製 $root 失敗（磁碟空間？）"; rm -rf "$RUNTIME.new"; continue; }
+      fix_links "$RUNTIME.new" || { warn "$root 裡的捷徑處理不了，不採用"; rm -rf "$RUNTIME.new"; continue; }
+      chown -R root:root "$RUNTIME.new"; chmod -R u=rwX,go=rX,u-s,g-s "$RUNTIME.new"
+      if command -v restorecon >/dev/null 2>&1; then restorecon -RF "$RUNTIME.new" || warn "SELinux 標籤沒修好（$RUNTIME），服務起不來時查：ausearch -m avc -ts recent"; fi
+      newpy="$RUNTIME.new/bin/$(basename "$py")"
+      # 確認新的這份是獨立的：prefix 在自己底下、模組與共用函式庫都不指回來源
+      if ! "$newpy" - "$RUNTIME.new" "$real" "$root" <<'PY' >&2
+import sys, sqlite3, venv, ensurepip, os
+new, *olds = sys.argv[1:]
+ok = (3, 11) <= sys.version_info[:2] <= (3, 12)
+for p in (sys.prefix, sys.base_prefix, sqlite3.__file__, os.__file__):
+    rp, rn = os.path.realpath(p), os.path.realpath(new)
+    if rp != rn and not rp.startswith(rn + os.sep):
+        print(f"複製的 Python 還指回原處：{p}"); ok = False
+sys.exit(0 if ok else 1)
+PY
+      then warn "$root 複製後不是獨立的一份，不採用"; rm -rf "$RUNTIME.new"; continue; fi
+      if command -v ldd >/dev/null 2>&1 && ldd "$newpy" 2>/dev/null | grep -qF -e "$real" -e "$root"; then
+        warn "$root 的 Python 連結到來源目錄的函式庫，不採用"; rm -rf "$RUNTIME.new"; continue
+      fi
+      rm -rf "$RUNTIME.old"; [ -d "$RUNTIME" ] && mv "$RUNTIME" "$RUNTIME.old"
+      mv "$RUNTIME.new" "$RUNTIME" && rm -rf "$RUNTIME.old"
+      warn "這份 Python 不會跟著系統更新安全修補；請系統管理員裝 python3.11（dnf），裝好後跑 install.sh --repair 改用系統版"
+      echo "$RUNTIME/bin/$(basename "$py")"; return 0
+  done < <(runtime_candidates)
   return 1
 }
 
@@ -112,8 +184,8 @@ preflight_disk() {
   db="$(data_db)"; size=0
   [ -f "$db" ] && size=$(( $(stat -c %s "$db") / 1024 ))
   need=$(( size * 3 + 300 * 1024 ))
-  mkdir -p "$BASE"
-  free=$(df -Pk "$BASE" | awk 'NR==2 {print $4}')
+  local at="$BASE"; while [ ! -d "$at" ]; do at="$(dirname "$at")"; done   # 還沒建的話看上層，不先建資料夾
+  free=$(df -Pk "$at" | awk 'NR==2 {print $4}')
   [ "${free:-0}" -ge "$need" ] || die "磁碟空間不夠：$BASE 剩 $((free / 1024)) MB，至少要 $((need / 1024)) MB" "清出空間後再跑：df -h $BASE"
 }
 
@@ -255,12 +327,16 @@ restore_db_file() {
 }
 
 # 部署紀錄（稽核用）：時間、誰、做什麼、版本、commit
-deploy_log() {
+deploy_log() {   # 誰做的：sudo 的原帳號；跳板機推送時是跳板機上的 Windows 帳號（CLFEE_OPERATOR）；都沒有才記 root
   mkdir -p "$BASE/logs"
-  printf '%s\t%s\t%s\n' "$(date '+%F %T %z')" "${SUDO_USER:-$(id -un)}" "$*" >> "$DEPLOY_LOG"
+  printf '%s\t%s\t%s\n' "$(date '+%F %T %z')" "${SUDO_USER:-${CLFEE_OPERATOR:-$(id -un)}}" "$*" >> "$DEPLOY_LOG"
   chmod 640 "$DEPLOY_LOG" 2>/dev/null || true
 }
 
-src_commit() { git -C "$1" rev-parse --short HEAD 2>/dev/null || echo "非 git 資料夾"; }
+src_commit() {   # git 資料夾用 git；跳板機推來的包看 .clfee_source（推送程式寫的 commit）
+  git -C "$1" rev-parse --short HEAD 2>/dev/null && return 0
+  [ -f "$1/.clfee_source" ] && { head -c 80 "$1/.clfee_source" | tr -cd 'A-Za-z0-9._/ :-'; echo; return 0; }
+  echo "非 git 資料夾"
+}
 
 host_ip() { hostname -I 2>/dev/null | awk '{print $1}'; }

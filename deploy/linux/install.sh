@@ -6,6 +6,7 @@
 #     sudo bash deploy/linux/install.sh --port 8031          # 指定 port
 #     sudo bash deploy/linux/install.sh --python /路徑/python3.11   # 指定 Python
 #     sudo bash deploy/linux/install.sh --repair [--port N]  # 已裝過：修復重裝或改 port（會先備份資料庫）
+#     sudo bash deploy/linux/install.sh --check              # 只檢查這台能不能裝，什麼都不改
 #
 # 它會自己做完：
 #   1. 檢查 Python 3.11／3.12、磁碟空間、port 沒被別人占用
@@ -23,7 +24,7 @@ SRC="$(cd "$HERE/../.." && pwd)"
 # shellcheck source=common.sh
 . "$HERE/common.sh"
 
-PORT=""; PY_ARG=""; REPAIR=0
+PORT=""; PY_ARG=""; REPAIR=0; CHECK=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --port)     [ $# -ge 2 ] || die "--port 後面要接數字" "例：--port 8030"; PORT="$2"; shift 2 ;;
@@ -31,8 +32,9 @@ while [ $# -gt 0 ]; do
     --python)   [ $# -ge 2 ] || die "--python 後面要接 Python 路徑" "例：--python /usr/bin/python3.11"; PY_ARG="$2"; shift 2 ;;
     --python=*) PY_ARG="${1#*=}"; shift ;;
     --repair)   REPAIR=1; shift ;;
+    --check)    CHECK=1; shift ;;
     -h|--help)  sed -n '2,20p' "$0"; exit 0 ;;
-    *) die "看不懂的參數：$1" "只支援 --port <數字>、--python <路徑>、--repair" ;;
+    *) die "看不懂的參數：$1" "只支援 --port <數字>、--python <路徑>、--repair、--check" ;;
   esac
 done
 
@@ -40,7 +42,7 @@ need_root
 take_lock
 [ -f "$SRC/app/main.py" ] || die "找不到程式（$SRC/app/main.py）" "請在抓下來的費用系統資料夾裡執行：sudo bash deploy/linux/install.sh"
 INSTALLED=0; [ -d "$APP" ] && [ -f "$ENV_FILE" ] && INSTALLED=1
-if [ "$INSTALLED" = 1 ] && [ "$REPAIR" = 0 ]; then
+if [ "$INSTALLED" = 1 ] && [ "$REPAIR" = 0 ] && [ "$CHECK" = 0 ]; then
   die "這台已經裝過費用系統了" "升級請用：sudo bash deploy/linux/update.sh；要修復重裝或改 port：加 --repair"
 fi
 [ -f /etc/redhat-release ] && say "作業系統：$(cat /etc/redhat-release)" || warn "這台看起來不是 Red Hat 系列，繼續嘗試安裝"
@@ -50,9 +52,16 @@ say "要安裝的版本：$VER（$(src_commit "$SRC")）"
 env_warnings
 
 # ---- 1. Python、磁碟 ----
-PYBIN="$(find_python "$PY_ARG")" || die "找不到 Python 3.11 或 3.12${PY_ARG:+（指定的 $PY_ARG 不行）}" \
-  "請系統管理員安裝：dnf install -y python3.11（需要公司的 RHEL 套件來源）；或用 --python 指定"
-say "使用 Python：$PYBIN（$("$PYBIN" -V 2>&1)）"
+NEED_COPY=""
+if ! PYBIN="$(find_python "$PY_ARG")"; then
+  [ -n "$PY_ARG" ] && die "指定的 Python 不能用：$PY_ARG" "要 3.11 或 3.12，且有 sqlite3、venv 模組"
+  NEED_COPY="$(runtime_candidates | head -n1 | cut -f1)"
+  [ -n "$NEED_COPY" ] || die "找不到 Python 3.11 或 3.12" \
+    "請系統管理員安裝：dnf install -y python3.11（需要公司的 RHEL 套件來源）；或用 --python 指定"
+  say "系統沒有 Python 3.11／3.12；檢查都通過後，會從 $NEED_COPY 複製一份到 $RUNTIME 自己用"
+else
+  say "使用 Python：$PYBIN（$("$PYBIN" -V 2>&1)）"
+fi
 preflight_disk
 
 # ---- 2. Port ----
@@ -70,6 +79,20 @@ if [ "$PORT" != "$OLD_PORT" ] || ! systemctl is-active --quiet "$APP_NAME"; then
   fi
 fi
 say "port：$PORT"
+
+# ---- 只檢查：到這裡為止都沒有改任何東西 ----
+if [ "$CHECK" = 1 ]; then
+  say "SELinux：$(getenforce 2>/dev/null || echo 沒有)；firewalld：$(firewall-cmd --state 2>/dev/null || echo 沒有在跑)"
+  [ "$INSTALLED" = 1 ] && say "這台已經裝過（之後請用 update.sh）"
+  say "檢查完成：這台可以安裝。這次沒有改任何東西。"
+  exit 0
+fi
+if [ -n "$NEED_COPY" ]; then
+  mkdir -p "$BASE" && chmod 755 "$BASE"
+  PYBIN="$(copy_runtime)" || die "複製 Python 沒成功（原因在上面）" \
+    "請系統管理員安裝：dnf install -y python3.11（需要公司的 RHEL 套件來源）；或用 --python 指定"
+  say "使用 Python：$PYBIN（$("$PYBIN" -V 2>&1)）"
+fi
 
 # ---- 3. 帳號與資料夾 ----
 id "$SVC_USER" >/dev/null 2>&1 || useradd --system --home-dir "$BASE" --no-create-home --shell /sbin/nologin "$SVC_USER" \
