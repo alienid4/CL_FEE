@@ -103,7 +103,7 @@ mkdir -p "$BASE"/{data,backups,logs} && chmod 755 "$BASE" \
 
 # ---- 4. 程式與套件（先在旁邊準備好，服務照常跑）----
 say "準備程式與套件（離線，用隨包附的 wheels）"
-copy_app "$SRC" "$APP.new" || die "複製程式失敗" "確認磁碟空間：df -h $BASE"
+copy_app "$SRC" "$APP.new" || { rm -rf "$APP.new"; die "複製程式失敗" "確認磁碟空間：df -h $BASE"; }
 make_venv "$APP.new" || { rm -rf "$APP.new"; die "安裝套件失敗" "隨包的 wheels 可能不完整：在可上網的電腦重抓（見 deploy/linux/README.md）"; }
 
 # ---- 5. 設定檔（已經有就保留，不改密碼）----
@@ -168,8 +168,18 @@ if ! wait_healthy "$PORT" "$VER"; then
   if [ -d "$APP.prev" ]; then
     warn "新程式起不來，換回原本的程式"
     systemctl stop "$APP_NAME"; rm -rf "$APP.failed"; mv "$APP" "$APP.failed"; mv "$APP.prev" "$APP"
+    if [ -n "$SNAP" ] && [ -f "$SNAP" ]; then   # 新程式啟動過、可能改了資料庫結構；換回舊程式就要配修復前的資料庫
+      if ! restore_db_file "$SNAP" "$(data_db)"; then
+        deploy_log "install --repair FAILED $VER（資料庫還原失敗，服務停著）"
+        die "修復失敗，而且資料庫還原失敗；為了保護資料，服務先停著" "照 README「還原資料庫」用 $SNAP 手動還原，再 systemctl start $APP_NAME"
+      fi
+    fi
     [ "$PORT" != "$OLD_PORT" ] && [ -n "$OLD_PORT" ] && env_set APP_PORT "$OLD_PORT"
     write_unit; fix_selinux; systemctl daemon-reload; systemctl start "$APP_NAME"
+  else
+    # 第一次安裝就起不來：把失敗的程式移開（留給開發者查），設定檔和密碼保留；修好原因後重跑會走 --repair
+    systemctl stop "$APP_NAME" 2>/dev/null || true
+    rm -rf "$APP.failed"; mv "$APP" "$APP.failed"
   fi
   deploy_log "install FAILED $VER $(src_commit "$SRC")"
   die "服務沒有正常起來（上面是最後 40 行紀錄）" "把上面的紀錄給開發者"

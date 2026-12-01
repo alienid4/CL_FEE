@@ -3,27 +3,45 @@
 適用：Red Hat 9 系列（RHEL／Rocky／Alma），內網離線也可以裝。
 裝好後是開機自動啟動的服務 `clfee`，預設 port **8030**。同台 WEBIT（3000／8081）、ProjectApp（3333）的 port 會被擋下來，不會撞到。
 
-## 主機沒有外網時（.14 就是）：用跳板機一鍵推
+## 公司做法（.14）：下載一包、放 /tmp、跑 up-patch（跟 WEBIT3、ProjectApp 一樣）
 
-1. 把 `deploy/jump/` 裡的 `clfee_push.bat`、`clfee_push.ps1` 放到跳板機的同一個資料夾。跳板機要能上 GitHub，也要能 ssh 到主機。
-2. 點兩下 `clfee_push.bat`：
-   - 第一次會問主機 IP，之後就記住。要換主機，刪掉同資料夾的 `clfee_push.conf`。
-   - 動主機前會列出「目標主機、要裝的版本、commit」，打 Y 才繼續。
-   - 每次都會問一次 root 密碼，由 ssh 自己問，程式碰不到密碼。
-3. 它會：
-   - 查 GitHub 上最新的 commit，就下載那一版（下載途中有人推新版也不會混到）。用 Windows 內建的 tar 確認壓縮檔完整。
-   - 傳到主機後，比對主機收到的跟跳板機下載的一模一樣（SHA256），再解開。注意：這只證明傳輸沒壞，不證明 GitHub 上的內容可信；內容是否可信，靠的是只有開發者能推 main。
-   - 主機沒裝過就跑 `install.sh`；裝過就跑 `update.sh`；裝到一半壞掉（有設定檔但沒有程式）就跑 `install.sh --repair`。
-   - 完整輸出另存在主機的 `/root/clfee_push_last.log`；部署紀錄會寫進這次的 commit。
-4. 第一次裝好後，在主機上看密碼：`cat /root/clfee_初始密碼_*.txt`。
+第一次安裝和之後每次升級都是同一個步驟，不用分：
 
-其他用法（在跳板機的命令列執行）：
-- **只檢查、不改任何東西**：`powershell -File clfee_push.ps1 -Check`。第一次上新主機前先跑一次，會看 Python、磁碟、port、SELinux、防火牆。
-- **裝指定版本**（例如退回舊版）：`powershell -File clfee_push.ps1 -Branch <commit 或 tag>`。退版時，主機上的 update.sh 會先擋下來，要人確認。
-- 主機指紋：第一次連會記下來；之後指紋變了，ssh 會直接擋下，避免連到冒充的主機。
-- 部署紀錄會記下操作的人，也就是跳板機上的 Windows 帳號和電腦名稱。
+1. 在跳板機用瀏覽器打開 https://github.com/alienid4/CL_FEE/releases/latest ，下載
+   `patch_clfee_<版本>_<時間>.tar.gz`（和同名的 `.sha256`）。
+2. 用 WinSCP 傳到 .14 的 `/tmp`。**先確認 /tmp 沒有別的 `patch_*.tar.gz`**（WEBIT、ProjectApp 的包），
+   因為 up-patch 只抓最新的一包。
+3. 在 .14 用 root：
+   ```bash
+   cd /tmp && sha256sum -c patch_clfee_*.tar.gz.sha256     # 要顯示 OK
+   sh /tmp/up-patch.ksh
+   ```
+4. 看最後一行：
+   - `OK CL_FEE 安裝完成 v0.99.2，網址 http://…:8030，初始密碼在 /root/clfee_初始密碼_…txt` → 第一次裝好
+   - `OK CL_FEE v0.99.1 → v0.99.2` → 升級好
+   - `OK CL_FEE 已是 v0.99.2，沒有變動，服務正常` → 本來就是這版
+   - `FAIL CL_FEE 沒有換版，仍是 …（服務正常），原因：…，log：…` → 已自動退回，服務照常；把 log 給開發者
+   - 其他 `FAIL …` → 照那一行講的做，或把 log 給開發者
 
-之後每次升級都一樣，點兩下就好。下面「第一次安裝」「升級」是主機自己能上 GitHub 時的做法。
+它自己會判斷、不問問題：
+- 先核對這是 CL_FEE 的包、每個檔的 SHA256 都對得上、`/opt/clfee` 是費用系統；任何一項不對就停，什麼都不改。
+- 沒裝過跑 `install.sh`；裝過跑 `update.sh`（先備份資料庫、失敗自動退回）。
+- 包會另存一份在 `/root/clfee-bundle/`（只留最近 3 包），up-patch 把 /tmp 的包搬走也不影響。
+- 安裝程式在自己的 session 跑：SSH 斷線、按 Ctrl-C 都不會讓它停在一半。
+- 過程記在 `/var/log/clfee/patch_<時間>.log`（留最近 30 份）；部署紀錄寫進 `/opt/clfee/logs/deploy.log`，操作者會標「(up-patch)」。
+- 最後會實際連一次服務的健康檢查，確認跑起來的就是這一版，才印 OK。
+- 只想檢查這台能不能裝：解開後 `bash patch_clfee_<版本>_<時間>/patch.sh --check`，不動費用系統（只留一份 log）。
+- 第一次安裝失敗（例如 port 被占）：設定檔和密碼會保留，失敗的程式移到 `/opt/clfee/app.failed`；修好原因後**再跑一次同一包**就好。
+- 包裡的 SHA256SUMS 只能證明「解開後沒壞、沒少、沒多」，不能證明包是誰做的；來源靠 GitHub Release 只有開發者能上傳。下載後用同頁的 `.sha256` 核對整包。
+- **緊急退回上一版**（新版上線後才發現問題，up-patch 會擋退版）：
+  ```bash
+  ls /root/clfee-bundle/                                        # 找上一版的包
+  sudo bash /root/clfee-bundle/<上一版的包>/src/deploy/linux/update.sh --allow-downgrade
+  ```
+  退版只換程式，不動資料庫。新版若改過資料庫結構，要另外照下面「還原資料庫」用升級前的備份（`pre-update_<舊版>_<時間>.db`）還原；這會丟掉升級後輸入的資料，先跟使用者確認。
+
+開發者出新版：`python deploy/uppatch/make_patch.py`（打包目前 commit，放在 `dist/`），再把 `.tar.gz` 和 `.sha256`
+傳到 GitHub Release。下面「第一次安裝」「升級」是主機自己能上 GitHub 時的做法。
 
 ## 第一次安裝（一鍵）
 

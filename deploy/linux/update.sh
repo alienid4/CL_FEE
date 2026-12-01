@@ -37,6 +37,8 @@ take_lock
 [ -f "$SRC/app/main.py" ] || die "找不到新版程式（$SRC/app/main.py）" "請在抓下來的費用系統資料夾裡執行"
 [ -x "$APP/venv/bin/python" ] || die "現在的安裝少了 $APP/venv" "先跑一次：sudo bash deploy/linux/install.sh --repair"
 PYBIN="$(readlink -f "$APP/venv/bin/python")"
+"$PYBIN" -c 'import sys, sqlite3, venv; sys.exit(0 if (3, 11) <= sys.version_info[:2] <= (3, 12) else 1)' 2>/dev/null \
+  || die "現在安裝用的 Python（$PYBIN）不能用了（被移除或換版？）" "先跑一次：sudo bash deploy/linux/install.sh --repair（會重新找 Python）"
 if [ -d "$SRC/.git" ] && [ -n "$(git -C "$SRC" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
   die "這個資料夾有被改過的檔案（git status 不乾淨），不知道裝上去的是哪一版" "還原它：git -C $SRC checkout -- . 再 git pull；或重新 clone"
 fi
@@ -76,7 +78,12 @@ rollback() {
     [ -f "$UNIT_FILE.prev" ] && mv -f "$UNIT_FILE.prev" "$UNIT_FILE"
     if [ "$STARTED_NEW" = 1 ]; then
       # 新版啟動時可能改過資料庫結構，舊程式要配舊資料庫；升級期間服務停著，沒有新資料會丟
-      restore_db_file "$SNAP" "$DB" || warn "資料庫還原失敗！備份在 $SNAP，請照 README 手動還原"
+      if ! restore_db_file "$SNAP" "$DB"; then
+        # 舊程式配上新結構的資料庫可能把資料弄壞：寧可停著，等人手動還原
+        deploy_log "update FAILED ${OLD:-?} -> $NEW $COMMIT（資料庫還原失敗，服務停著）"
+        printf '\n\033[1;31m[失敗] 升級失敗，而且資料庫還原失敗；為了保護資料，服務先停著\033[0m\n  怎麼辦：照 README「還原資料庫」用 %s 手動還原，再 systemctl start %s\n' "$SNAP" "$APP_NAME" >&2
+        exit 1
+      fi
     fi
     fix_selinux; systemctl daemon-reload; systemctl start "$APP_NAME"
   fi

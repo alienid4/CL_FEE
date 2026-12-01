@@ -13,6 +13,8 @@ DEFAULT_PORT=8030
 RESERVED_PORTS="3000 3333 8081"           # 同台 WEBIT（3000/8081）、ProjectApp（3333）在用
 RUNTIME="$BASE/runtime"                   # 系統沒有 3.11/3.12 時，複製一份可攜式 Python 放這裡（自己的一份，不跟別的系統共用）
 PY_SOURCES="${CLFEE_PY_SOURCES:-/opt/webit3/runtime}"   # 可以拿來複製的可攜式 Python（.14 上 WEBIT3 自帶 3.11）
+export TZ=Asia/Taipei                     # 檔名、紀錄時間都用台北時間（跟服務一致）
+unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY all_proxy ALL_PROXY   # 健康檢查連 127.0.0.1，不能被公司 proxy 轉走
 export PYTHONUTF8=1                       # requirements 檔有中文註解，不管系統語系都用 UTF-8 讀
 umask 027
 
@@ -67,13 +69,14 @@ fix_links() {
   while IFS= read -r l; do
     t="$(readlink -f "$l" 2>/dev/null)"
     case "$t" in "$top"/*) continue ;; esac
-    if [ -n "$t" ] && [ -e "$t" ]; then rm -f "$l" && cp -RL "$t" "$l" || return 1
+    if [ -n "$t" ] && [ -f "$t" ]; then rm -f "$l" && cp -L "$t" "$l" || return 1
+    elif [ -n "$t" ] && [ -e "$t" ]; then warn "$l 指向外部的資料夾或特殊檔（$t），不複製"; return 1
     else rm -f "$l"; fi
   done < <(find "$1" -type l)
 }
 # 列出可以複製的可攜式 Python（只看不動：不執行它、不寫任何東西）。每行：python路徑<TAB>來源實際路徑
 runtime_candidates() {
-  local src real py root bad mb
+  local src real py root bad mb up m
   for src in $PY_SOURCES; do
     [ -d "$src" ] || continue
     real="$(readlink -f "$src")"
@@ -83,6 +86,11 @@ runtime_candidates() {
       [ -d "$root/conda-meta" ] && { warn "$root 是 Conda 版 Python（授權另計），不複製"; continue; }
       # root 要執行它，所以整棵樹必須是 root 擁有、別人不能改（不然同台其他系統被入侵就能借機拿到 root）
       bad="$(find "$root" \( ! -user root -o -perm /022 \) ! -type l -print -quit 2>/dev/null)"
+      up="$root"
+      while [ -z "$bad" ] && [ "$up" != / ]; do      # 往上每一層也要是 root 的、別人不能改（sticky 的 /tmp 這類例外），不然整個目錄可以被換掉
+        up="$(dirname "$up")"; m=$((8#$(stat -c %a "$up")))
+        { [ "$(stat -c %u "$up")" = 0 ] && (( (m & 8#022) == 0 || (m & 8#1000) )); } || bad="$up"
+      done
       [ -n "$bad" ] && { warn "$root 裡有不是 root 擁有、或別人可以改的檔（$bad），為了安全不複製"; continue; }
       mb=$(( $(du -sk "$root" | awk '{print $1}') / 1024 ))
       [ "$mb" -le "$RUNTIME_MAX_MB" ] || { warn "$root 有 $mb MB，超過 $RUNTIME_MAX_MB MB，看起來不只是 Python，不複製"; continue; }
@@ -120,6 +128,7 @@ PY
       fi
       rm -rf "$RUNTIME.old"; [ -d "$RUNTIME" ] && mv "$RUNTIME" "$RUNTIME.old"
       mv "$RUNTIME.new" "$RUNTIME" && rm -rf "$RUNTIME.old"
+      if command -v restorecon >/dev/null 2>&1; then restorecon -RF "$RUNTIME" || true; fi
       warn "這份 Python 不會跟著系統更新安全修補；請系統管理員裝 python3.11（dnf），裝好後跑 install.sh --repair 改用系統版"
       echo "$RUNTIME/bin/$(basename "$py")"; return 0
   done < <(runtime_candidates)
@@ -130,9 +139,11 @@ PY
 port_busy() {
   local out
   if command -v ss >/dev/null 2>&1; then
-    out="$(ss -ltnpH "sport = :$1" 2>/dev/null)"
-    [ -n "$out" ] && { echo "$out"; return 0; }
-    return 1
+    if out="$(ss -ltnp "sport = :$1" 2>/dev/null)"; then   # 不用 -H（舊版 ss 不支援），自己去掉標題列
+      out="$(printf '%s\n' "$out" | sed 1d)"
+      [ -n "$out" ] && { echo "$out"; return 0; }
+      return 1
+    fi
   fi
   "${PYBIN:-python3}" - "$1" <<'PY' && return 1
 import socket, sys
@@ -289,7 +300,7 @@ fix_selinux() {
 wait_healthy() {
   local port="$1" want="${2:-}" i
   for i in $(seq 1 45); do
-    if curl -fsS --max-time 3 "http://127.0.0.1:$port/health" 2>/dev/null | "$PYBIN" -c '
+    if curl --noproxy '*' -fsS --max-time 3 "http://127.0.0.1:$port/health" 2>/dev/null | "$PYBIN" -c '
 import json, sys
 d = json.load(sys.stdin); want = sys.argv[1]
 sys.exit(0 if d.get("ok") and (not want or str(d.get("build", "")).split(" ")[0] == want) else 1)' "$want" 2>/dev/null; then
@@ -307,8 +318,15 @@ backup_db() {
   "$PYBIN" - "$db" "$dest" <<'PY'
 import os, sqlite3, sys
 db, dest = sys.argv[1], sys.argv[2]
-part = dest + ".part"
-src = sqlite3.connect(f"file:{db}?mode=ro", uri=True); dst = sqlite3.connect(part)
+import tempfile
+# 隨機檔名＋O_EXCL：備份資料夾是服務帳號的，不能用固定檔名（會被事先放好的捷徑騙去寫別的檔）
+fd, part = tempfile.mkstemp(prefix=os.path.basename(dest) + ".", suffix=".part", dir=os.path.dirname(dest))
+os.close(fd)
+try:
+    src = sqlite3.connect(f"file:{db}?mode=ro", uri=True); src.execute("SELECT 1 FROM sqlite_master LIMIT 1")
+except sqlite3.Error:
+    src = sqlite3.connect(db)
+dst = sqlite3.connect(part)
 src.backup(dst); dst.close(); src.close()
 os.chmod(part, 0o600)
 chk = sqlite3.connect(f"file:{part}?mode=ro", uri=True); r = chk.execute("PRAGMA quick_check").fetchone()[0]; chk.close()
@@ -327,13 +345,14 @@ restore_db_file() {
 }
 
 # 部署紀錄（稽核用）：時間、誰、做什麼、版本、commit
-deploy_log() {   # 誰做的：sudo 的原帳號；跳板機推送時是跳板機上的 Windows 帳號（CLFEE_OPERATOR）；都沒有才記 root
+deploy_log() {   # 誰做的：up-patch 時是 patch.sh 傳來的帳號（CLFEE_OPERATOR，含「(up-patch)」）；否則 sudo 的原帳號；都沒有才記 root
   mkdir -p "$BASE/logs"
-  printf '%s\t%s\t%s\n' "$(date '+%F %T %z')" "${SUDO_USER:-${CLFEE_OPERATOR:-$(id -un)}}" "$*" >> "$DEPLOY_LOG"
+  [ -L "$DEPLOY_LOG" ] && { warn "$DEPLOY_LOG 是捷徑（可能被動過手腳），這次不寫部署紀錄"; return 0; }
+  printf '%s\t%s\t%s\n' "$(date '+%F %T %z')" "${CLFEE_OPERATOR:-${SUDO_USER:-$(id -un)}}" "$*" >> "$DEPLOY_LOG"
   chmod 640 "$DEPLOY_LOG" 2>/dev/null || true
 }
 
-src_commit() {   # git 資料夾用 git；跳板機推來的包看 .clfee_source（推送程式寫的 commit）
+src_commit() {   # git 資料夾用 git；up-patch 的包看 .clfee_source（打包時寫的 commit）
   git -C "$1" rev-parse --short HEAD 2>/dev/null && return 0
   [ -f "$1/.clfee_source" ] && { head -c 80 "$1/.clfee_source" | tr -cd 'A-Za-z0-9._/ :-'; echo; return 0; }
   echo "非 git 資料夾"
