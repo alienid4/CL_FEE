@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>費用系統開發者手冊</title>
+<style>
+:root{--bg:#f6f7f5;--card:#fff;--ink:#1d2421;--mute:#5d6762;--line:#dfe3e0;--brand:#0c6b37;--brand2:#e3f1e8;--warn:#9a5b00;--warnbg:#fff4e0;--sel:#d4ebdc}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#141816;--card:#1c211e;--ink:#e6ebe8;--mute:#a3ada8;--line:#313a35;--brand:#5fc28b;--brand2:#1f3528;--warn:#f0b35a;--warnbg:#3a2c14;--sel:#28432f}}
+:root[data-theme="dark"]{--bg:#141816;--card:#1c211e;--ink:#e6ebe8;--mute:#a3ada8;--line:#313a35;--brand:#5fc28b;--brand2:#1f3528;--warn:#f0b35a;--warnbg:#3a2c14;--sel:#28432f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "Microsoft JhengHei","PingFang TC",system-ui,sans-serif}
+header{background:#0c6b37;color:#fff;padding:14px 16px}
+header h1{margin:0;font-size:20px}header p{margin:2px 0 0;font-size:13px;opacity:.9;overflow-wrap:anywhere}
+nav{display:flex;gap:4px;flex-wrap:wrap;padding:8px 16px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+nav button{border:1px solid var(--line);background:var(--card);color:var(--ink);padding:6px 10px;border-radius:6px;cursor:pointer;font:inherit;font-size:14px}
+nav button.on{background:var(--brand);color:#fff;border-color:var(--brand)}
+main{max-width:1200px;margin:0 auto;padding:16px}
+section{display:none}section.on{display:block}
+h2{font-size:18px;margin:4px 0 12px;color:var(--brand)}h3{font-size:15px;margin:18px 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-bottom:12px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;cursor:pointer}
+.kpi b{display:block;font-size:26px;color:var(--brand)}.kpi small{color:var(--mute)}.kpi:hover{border-color:var(--brand)}
+.note{background:var(--warnbg);color:var(--warn);border-radius:6px;padding:8px 12px;font-size:14px;margin:8px 0}
+table{width:100%;border-collapse:collapse;background:var(--card);font-size:13.5px}
+th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+th{background:var(--brand2);cursor:pointer;user-select:none;white-space:nowrap;position:sticky;top:0}
+th::after{content:" ⇅";color:var(--mute);font-size:11px}th.asc::after{content:" ▲"}th.desc::after{content:" ▼"}
+td.no{color:var(--mute);white-space:nowrap}
+tr.click{cursor:pointer}tr.click:hover{background:var(--brand2)}tr.sel{background:var(--sel)}
+.wrap{overflow-x:auto}.scroll{max-height:62vh;overflow:auto;border:1px solid var(--line);border-radius:6px}
+code{background:var(--brand2);padding:1px 5px;border-radius:4px;font-size:12.5px;word-break:break-all}
+.m{font-family:Consolas,monospace;font-size:12.5px;font-weight:bold}
+.GET{color:#1f6fb2}.POST{color:#0c6b37}.PATCH,.PUT{color:#9a5b00}.DELETE{color:#b03a2e}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .GET{color:#7db7ec}:root:not([data-theme="light"]) .DELETE{color:#f08a7e}}
+.auto{color:var(--mute);font-style:italic}
+.tools{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.tools input,.tools select{font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+.tools input{flex:1;min-width:180px}
+.split{display:grid;grid-template-columns:300px 1fr;gap:12px}
+@media (max-width:800px){.split{grid-template-columns:1fr}main{padding:12px}}
+.tag{display:inline-block;font-size:12px;padding:0 6px;border-radius:10px;border:1px solid var(--line);color:var(--mute);margin-right:4px}
+pre{background:var(--brand2);padding:10px;border-radius:6px;overflow-x:auto;font-size:13px}
+ol li,ul li{margin:3px 0}
+</style>
+</head>
+<body>
+<header>
+  <h1>費用系統（CL_FEE）開發者手冊</h1>
+  <p>給接手寫程式的同仁。API、資料字典、測試、決策、待辦都是從程式本身自動產生（<code style="background:rgba(255,255,255,.2);color:#fff">python scripts/gen_dev_handbook.py</code>），對應版本：<span id="build"></span></p>
+</header>
+<nav id="tabs"></nav>
+<main>
+
+<section data-tab="1 開始開發">
+  <h2>1 開始開發</h2>
+  <div class="grid" id="kpis"></div>
+  <div class="card">
+    <b>先讀：</b><code>docs/接手導覽.html</code>（架構圖、業務流程、程式地圖、時程）→ 本手冊 → <code>CHANGELOG.md</code> 最近 5 版。
+  </div>
+  <h3>1-1 本機跑起來（Windows／Linux 都可以）</h3>
+<pre>git clone https://github.com/alienid4/CL_FEE.git
+cd CL_FEE
+python -m venv .venv &amp;&amp; .venv\Scripts\activate      # Linux: source .venv/bin/activate
+pip install -r requirements.txt
+set ADMIN_PASSWORD=自己設一組                        # Linux: export ADMIN_PASSWORD=...
+python -m uvicorn app.main:app --port 8000 --reload
+# 瀏覽器開 http://127.0.0.1:8000/
+# API 互動文件（FastAPI 內建 Swagger）：http://127.0.0.1:8000/docs</pre>
+  <ul>
+    <li>Python 3.11～3.12。資料庫預設 <code>data/fee_control.db</code>（環境變數 <code>SQLITE_PATH</code> 可改），第一次啟動自動建表。</li>
+    <li>帳號 AP01～AP06、ADMIN 的密碼來自環境變數 <code>&lt;帳號&gt;_PASSWORD</code>；專案根目錄可放 <code>.env</code>（不進版控）。</li>
+    <li>要示範資料：登入後「資料管理」的示範資料載入（全部帶 <code>DEMO-</code> 標記，清空只刪這些）。</li>
+  </ul>
+  <h3>1-2 改一個功能的標準流程</h3>
+  <ol>
+    <li>先找相關程式：API 看分頁「2 API 清單」點那一列會告訴你函式在哪個檔；資料看「3 資料字典」。</li>
+    <li>改程式＋補測試（<code>tests/test_*.py</code>，用 FastAPI TestClient，每個測試自己一個暫存資料庫）。</li>
+    <li>跑測試：<code>pytest -q</code>（全套約 800 項、6～7 分鐘）；只跑相關：<code>pytest tests/test_xxx.py -q</code>。</li>
+    <li>升版號四處一起改：<code>app/main.py</code> BACKEND_BUILD、<code>app/web/app.js</code> BUILD_TAG、<code>app/web/index.html</code> 所有 <code>?v=</code>、<code>CHANGELOG.md</code> 最上面加一段。</li>
+    <li>commit。<code>.project/pre-commit</code> 會自動跑全套測試、掃密鑰，沒過就擋（裝法：複製到 <code>.git/hooks/pre-commit</code>）。</li>
+    <li>改了 API 或資料表：重跑 <code>python scripts/gen_dev_handbook.py</code> 更新本手冊。</li>
+  </ol>
+  <h3>1-3 發版到 .14</h3>
+  <ol>
+    <li><code>python deploy/uppatch/make_patch.py --ref main</code> → <code>dist/patch_clfee_&lt;版&gt;_&lt;時間&gt;.tar.gz</code> ＋ <code>.sha256</code>。只打包已 commit 的檔。</li>
+    <li>GitHub 建 Release（tag＝版號，如 <code>v0.99.4</code>），上傳兩個檔。</li>
+    <li>跳板機瀏覽器下載 → WinSCP 放 .14 <code>/tmp</code> → root <code>sh /tmp/up-patch.ksh</code> → 看最後一行 OK／FAIL。</li>
+    <li>失敗會自動退回；細節與緊急退版見 <code>deploy/linux/README.md</code>。</li>
+  </ol>
+</section>
+
+<section data-tab="2 API 清單">
+  <h2>2 API 清單</h2>
+  <div class="note">全部 <code>/api/*</code> 都要登入（cookie），例外只有 <code>/api/auth/*</code>。CIO 角色所有寫入都擋；承辦只看得到自己的案件。灰色斜體說明是依網址推算的（原程式沒寫註解）。</div>
+  <div class="tools"><input id="apiq" placeholder="搜尋網址、說明、函式…"><select id="apig"><option value="">全部分組</option></select><select id="apim"><option value="">全部方法</option><option>GET</option><option>POST</option><option>PATCH</option><option>PUT</option><option>DELETE</option></select></div>
+  <div class="scroll"><table id="apit" class="sortable" data-prefix="A"><thead><tr><th>項次</th><th>方法</th><th>網址</th><th>說明</th><th>分組</th><th>程式位置</th></tr></thead><tbody></tbody></table></div>
+  <p id="apicount" style="color:var(--mute);font-size:13px"></p>
+</section>
+
+<section data-tab="3 資料字典">
+  <h2>3 資料字典</h2>
+  <div class="note">從空資料庫實際建表後讀出（PRAGMA table_info），跟程式完全一致。資料庫沒有宣告外鍵，關聯靠欄位名 <code>xxx_id</code> 對應 <code>xxx</code> 表的 id（程式負責檢查）。金額欄一律整數元。</div>
+  <div class="split">
+    <div><div class="tools"><input id="tq" placeholder="搜表名或欄位名…"></div>
+      <div class="scroll"><table id="tlist" class="sortable" data-prefix="T"><thead><tr><th>項次</th><th>資料表</th><th>分組</th><th>欄</th></tr></thead><tbody></tbody></table></div></div>
+    <div id="tdetail" class="card">點左邊一張表看欄位。</div>
+  </div>
+</section>
+
+<section data-tab="4 業務規則">
+  <h2>4 業務規則（寫程式一定要守的）</h2>
+  <div class="wrap"><table class="sortable" data-prefix="B"><thead><tr><th>項次</th><th>規則</th><th>內容</th><th>程式在哪</th></tr></thead><tbody>
+    <tr><td>金額</td><td>一律整數元（INTEGER）。比例、人數、取整前精確值存 Decimal 字串，不讓浮點數進資料庫。</td><td>v2_schema.py、v2_allocation.py</td></tr>
+    <tr><td>分攤取整</td><td>跟 Excel ROUND(x,0) 一樣四捨五入（.5 進位），不用 Python round（銀行家捨入）。計算用分數（Fraction）求精確值。</td><td>v2_allocation.py</td></tr>
+    <tr><td>分攤公式</td><td>按人數：原額 × 人數 ÷ 人數合計；尾差處理依序試「預設尾差／最大餘數／指定某單位承擔」。</td><td>v2_allocation.py、v2_import.py</td></tr>
+    <tr><td>分攤批次狀態</td><td>draft（可改）→ locked（不可改，只能開候選版本）→ superseded（被新版取代）；void 要填原因。同一舊版同時只能有一個有效候選。</td><td>v2_batches.py</td></tr>
+    <tr><td>核銷申請單狀態</td><td>draft → submitted → returned（要填退回原因）／sent_to_accounting；void 要填原因。組長、部長才能作廢已交會計的單。</td><td>v2_reimbursement.py、v2_api.py</td></tr>
+    <tr><td>額度三道檢查</td><td>①同一筆請款被所有有效申請單引用總額 ≤ 請款金額 ②引用分攤批次時不超過批次對該請款的覆蓋額與批次原額 ③直接掛部門的核銷不超過未分攤額。草稿不佔額度；送出、退回、交會計佔；作廢退回。</td><td>v2_reimbursement.py</td></tr>
+    <tr><td>併發</td><td>額度檢查與鎖定都在 <code>BEGIN IMMEDIATE</code> 交易內重驗，兩人同時送出只會一張成功。</td><td>v2_batches.py、v2_reimbursement.py</td></tr>
+    <tr><td>V1／V2 分離</td><td>V2 只新增表，不改 V1 既有表；跟 V1 payments／請款進度不自動同步。</td><td>v2_schema.py</td></tr>
+    <tr><td>時間</td><td>應用層寫入台北時間 ISO（+08:00），不用 SQLite CURRENT_TIMESTAMP；服務固定 TZ=Asia/Taipei。</td><td>v2_schema.py、deploy/linux/common.sh</td></tr>
+    <tr><td>登入與權限</td><td>中介層 <code>_auth_gate</code> 擋未登入；<code>bind_actor</code> 綁目前使用者；承辦可視範圍 <code>set_owner_scope</code>；CIO 唯讀。</td><td>main.py、v2_api.py</td></tr>
+    <tr><td>稽核</td><td>寫入留 audit_logs（誰、何時、改什麼）。匯入走「上傳→預覽不寫入→確認後同一交易寫入」。</td><td>store.py、legacy_import.py、v2_import.py</td></tr>
+    <tr><td>專案進度</td><td>以 Project APP 為準，費用系統只綁定、不維護進度。</td><td>legacy_import.py</td></tr>
+    <tr><td>舊表付款紀錄不匯</td><td>系統已有請款登錄，舊 Excel 付款紀錄再匯會重複算錢；隱藏工作表一律不匯。</td><td>legacy_import.py</td></tr>
+    <tr><td>示範資料</td><td>一律 DEMO- 開頭、標題「［測試］」；清空只刪帶標記的列，絕不碰真資料。</td><td>seed_data.py、v2_seed.py</td></tr>
+    <tr><td>設定</td><td>可調設定一律在網頁「系統設定」（存 settings 表、留稽核）；只有開機必需值（路徑、port、密碼）在 clfee.env。</td><td>auto_backup.py、settings.py</td></tr>
+  </tbody></table></div>
+</section>
+
+<section data-tab="5 雷區">
+  <h2>5 雷區（之前真的踩過）</h2>
+  <div class="wrap"><table class="sortable" data-prefix="X"><thead><tr><th>項次</th><th>雷</th><th>會怎樣</th><th>怎麼避</th></tr></thead><tbody>
+    <tr><td>repo 是公開的</td><td>公司 IP、帳密、真實 Excel、業務金額一 push 就公開，歷史刪不乾淨</td><td>commit 前看 <code>git diff --cached</code>；<code>AI/*留言*.md</code>、待決定清單已在 .gitignore</td></tr>
+    <tr><td>本機 .env 有 PILOT_PASSWORDLESS=1</td><td>試辦免密碼登入，跟密碼有關的測試會假綠</td><td>conftest.py 已先設成 0；自己寫測試別拿掉</td></tr>
+    <tr><td>忘了升版號</td><td>瀏覽器吃舊快取的 app.js；.14 判斷不出要不要換版</td><td>四處一起改（見 1-2）</td></tr>
+    <tr><td>.sh 存成 Windows 換行（CRLF）</td><td>Linux 上整支腳本跑不起來</td><td>make_patch.py 會擋；編輯器設 LF</td></tr>
+    <tr><td>用 Python round 或浮點數算錢</td><td>跟助理 Excel 差 1 元，對帳對不上</td><td>用 v2_allocation 的取整函式；金額存整數</td></tr>
+    <tr><td>自動備份執行緒在測試裡跑</td><td>備到別的測試的資料庫</td><td>測試環境 AUTO_BACKUP=0（conftest 已設）</td></tr>
+    <tr><td>ALLOW_DB_RESET=1 放到正式機</td><td>網頁上會出現整庫重置鈕</td><td>只在測試環境開</td></tr>
+    <tr><td>Excel 金額是文字</td><td>Excel SUM 不算文字，表底合計少算（115 費用預估表就是這樣）</td><td>匯入要自己轉數字、自己加總，不信表底合計</td></tr>
+    <tr><td>/tmp 同時有別的系統的 patch 包</td><td>up-patch 抓「最新一包」，可能裝錯系統</td><td>patch.sh 開頭會核對是不是 CL_FEE 的包，不是就停；放之前仍先清 /tmp</td></tr>
+    <tr><td>公司網路擋 api.github.com 與 .bat</td><td>腳本拿到 Forcepoint 封鎖頁還以為成功</td><td>下載只走 GitHub Release／raw；不要做依賴 api.github.com 的工具</td></tr>
+    <tr><td>SQLite 同時寫入</td><td>database is locked，或兩人同時送出都成功</td><td>要檢查再寫入的流程包在 BEGIN IMMEDIATE</td></tr>
+    <tr><td>app.js 很大（7,500 行）</td><td>改一處影響別頁</td><td>用 <code>#頁面代號</code>（如 #cases-module）搜，改完把相關頁都點過；tests/e2e_ui.py 有 UI 測試</td></tr>
+  </tbody></table></div>
+</section>
+
+<section data-tab="6 測試">
+  <h2>6 測試</h2>
+  <p>指令：<code>pytest -q</code>（全套）、<code>pytest tests/test_v2_allocation.py -q</code>（單檔）、<code>pytest -k 關鍵字</code>。UI 測試 <code>tests/e2e_ui.py</code> 需要 playwright。部署腳本另有 WSL 離線模擬測試（見 CHANGELOG v0.99.2）。</p>
+  <div class="tools"><input id="testq" placeholder="搜測試檔…"></div>
+  <div class="scroll"><table id="testt" class="sortable" data-prefix="S"><thead><tr><th>項次</th><th>檔案</th><th>測試數</th><th>說明</th></tr></thead><tbody></tbody></table></div>
+</section>
+
+<section data-tab="7 決策與待辦">
+  <h2>7 決策紀錄與待辦</h2>
+  <p style="color:var(--mute)">來源 <code>.project/decisions.json</code>、<code>.project/backlog.json</code>。confirmed＝已定案；proposed＝暫定可推翻。</p>
+  <h3>決策</h3>
+  <div class="wrap"><table id="dect" class="sortable" data-prefix="D"><thead><tr><th>項次</th><th>代號</th><th>選擇</th><th>狀態</th><th>說明</th></tr></thead><tbody></tbody></table></div>
+  <h3>待辦（開發包任務卡）</h3>
+  <div class="wrap"><table id="blt" class="sortable" data-prefix="K"><thead><tr><th>項次</th><th>代號</th><th>內容</th><th>風險</th><th>狀態</th></tr></thead><tbody></tbody></table></div>
+  <p>業務面還開著的事（HTTPS、備份通知、費用預估表匯入…）見 <code>docs/接手導覽.html</code> 分頁 6。</p>
+</section>
+
+</main>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+(function(){
+var D=JSON.parse(document.getElementById('data').textContent);
+function el(t,a,h){var e=document.createElement(t);if(a)for(var k in a)e.setAttribute(k,a[k]);if(h!=null)e.innerHTML=h;return e}
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+document.getElementById('build').textContent=D.build;
+// 分頁
+var secs=[].slice.call(document.querySelectorAll('section')),nav=document.getElementById('tabs');
+function show(i){secs.forEach(function(s,j){s.classList.toggle('on',i===j)});[].forEach.call(nav.children,function(b,j){b.classList.toggle('on',i===j)});try{localStorage.setItem('clfee-dev-tab',i)}catch(e){}}
+secs.forEach(function(s,i){var b=el('button',null,esc(s.dataset.tab));b.onclick=function(){show(i)};nav.appendChild(b)});
+// 表分組
+var GROUP={'預算':/^budget|^category_shares/,'案件／專案':/^case|^project|^pm_/,'合約與費用':/^contract|^expense|^purchases/,'付款':/^payment/,'單位與名稱':/^unit_|^name_|^personnel/,'匯入':/import|^source_refs|^documents/,'簽核與稽核':/^signoffs|^audit/,'系統':/^users$|^settings$/,'分攤（V2）':/^allocation/,'核銷（V2）':/^reimbursement/,'交件（V2）':/^delivery/};
+function grp(n){for(var g in GROUP)if(GROUP[g].test(n))return g;return '其他'}
+// API 說明推算
+var VERB={GET:'查詢',POST:'新增／執行',PATCH:'修改',PUT:'取代',DELETE:'刪除'};
+var NOUN={cases:'案件',budgets:'預算',projects:'專案',contracts:'合約',payments:'付款',purchases:'費用',expenses:'費用',forms:'核銷申請單',batches:'分攤批次',reports:'報表',admin:'系統管理',auth:'登入',documents:'文件',signoffs:'簽核','import-batches':'匯入批次','project-items':'專案項目','expense-sections':'費用區段','expense-schedules':'費用排程','payment-schedules':'付款排程','personnel-master':'人員主檔','unit-master':'單位主檔','delivery-items':'交件項目','dev-console':'開發主控台',settlements:'請款','audit-logs':'稽核紀錄','pm-links':'專案進度系統對照'};
+function guess(a){var segs=a.path.replace(/^\/api\/(v2\/)?/,'').split('/');var n=NOUN[segs[0]]||segs[0];var act=segs.filter(function(s){return s&&s[0]!=='{'}).slice(1).join('／');var one=/\{[^}]+\}$/.test(a.path);
+  return VERB[a.method]+' '+n+(one&&!act?'（單筆）':'')+(act?'：'+act:'')}
+// KPI
+var cols=D.tables.reduce(function(s,t){return s+t.cols.length},0),tc=D.tests.reduce(function(s,t){return s+t.count},0);
+[['API',D.api.length+' 支','2'],['資料表',D.tables.length+' 張／'+cols+' 欄','3'],['業務規則',document.querySelectorAll('section[data-tab^="4"] tbody tr').length+' 條','4'],['雷區',document.querySelectorAll('section[data-tab^="5"] tbody tr').length+' 個','5'],['測試',D.tests.length+' 檔／'+tc+' 項','6'],['決策',D.decisions.length+' 條','7']].forEach(function(k){
+  var d=el('div',{'class':'kpi'},'<b>'+esc(k[1])+'</b><small>'+esc(k[0])+'：點進去看明細</small>');d.onclick=function(){show(+k[2]-1)};document.getElementById('kpis').appendChild(d)});
+// API 表
+var ab=document.querySelector('#apit tbody'),gs={};
+D.api.forEach(function(a,i){gs[a.group]=1;var d=a.desc?esc(a.desc):'<span class="auto">'+esc(guess(a))+'</span>';
+  var r=el('tr',{'class':'click'},'<td class="no" data-k="'+i+'">A'+(i+1)+'</td><td class="m '+a.method+'">'+a.method+'</td><td><code>'+esc(a.path)+'</code></td><td>'+d+'</td><td>'+esc(a.group)+'</td><td><code>app/'+esc(a.module)+'.py</code> '+esc(a.func)+'()</td>');
+  r.dataset.s=(a.path+' '+a.desc+' '+a.func+' '+guess(a)).toLowerCase();r.dataset.g=a.group;r.dataset.m=a.method;ab.appendChild(r)});
+Object.keys(gs).sort().forEach(function(g){document.getElementById('apig').appendChild(el('option',{value:g},esc(g)))});
+function fapi(){var q=apiq.value.toLowerCase(),g=apig.value,m=apim.value,n=0;[].forEach.call(ab.rows,function(r){var ok=(!q||r.dataset.s.indexOf(q)>=0)&&(!g||r.dataset.g===g)&&(!m||r.dataset.m===m);r.style.display=ok?'':'none';if(ok)n++});apicount.textContent='顯示 '+n+' / '+D.api.length+' 支'}
+var apiq=document.getElementById('apiq'),apig=document.getElementById('apig'),apim=document.getElementById('apim'),apicount=document.getElementById('apicount');
+apiq.oninput=apig.onchange=apim.onchange=fapi;fapi();
+// 資料字典
+var tb=document.querySelector('#tlist tbody'),det=document.getElementById('tdetail');
+D.tables.forEach(function(t,i){var r=el('tr',{'class':'click'},'<td class="no" data-k="'+i+'">T'+(i+1)+'</td><td><code>'+esc(t.name)+'</code></td><td>'+esc(grp(t.name))+'</td><td>'+t.cols.length+'</td>');
+  r.dataset.s=(t.name+' '+t.cols.map(function(c){return c.name}).join(' ')).toLowerCase();r.onclick=function(){[].forEach.call(tb.rows,function(x){x.classList.remove('sel')});r.classList.add('sel');detail(t,i)};tb.appendChild(r)});
+function detail(t,i){var refs=D.api.filter(function(a){var base=t.name.replace(/s$/,'').replace(/_/g,'-');return a.path.indexOf(base)>=0}).length;
+  var h='<h3 style="margin-top:0">T'+(i+1)+' <code>'+esc(t.name)+'</code> <span class="tag">'+esc(grp(t.name))+'</span></h3>'+(t.note?'<p>'+esc(t.note)+'</p>':'');
+  h+='<div class="wrap"><table class="sortable" data-prefix="'+'C'+'"><thead><tr><th>項次</th><th>欄位</th><th>型別</th><th>必填</th><th>主鍵</th><th>預設</th><th>推測關聯</th></tr></thead><tbody>';
+  t.cols.forEach(function(c){var rel=c.fk||(/_id$/.test(c.name)?c.name.replace(/_id$/,'')+'(s).id':'');h+='<tr><td><code>'+esc(c.name)+'</code></td><td>'+esc(c.type)+'</td><td>'+(c.notnull?'是':'')+'</td><td>'+(c.pk?'PK':'')+'</td><td>'+esc(c.default||'')+'</td><td>'+esc(rel)+'</td></tr>'});
+  h+='</tbody></table></div>';if(t.checks.length)h+='<h3>檢查條件（CHECK）</h3><ul>'+t.checks.map(function(c){return '<li><code>'+esc(c)+'</code></li>'}).join('')+'</ul>';
+  if(t.indexes.length)h+='<h3>索引</h3><p>'+t.indexes.map(function(x){return '<code>'+esc(x)+'</code>'}).join(' ')+'</p>';
+  h+='<p style="color:var(--mute);font-size:13px">建表程式：搜 <code>CREATE TABLE IF NOT EXISTS '+esc(t.name)+'</code>（V1 在 store.py，V2 在 v2_schema.py）。</p>';
+  det.innerHTML=h;wire(det.querySelector('table'))}
+document.getElementById('tq').oninput=function(){var q=this.value.toLowerCase();[].forEach.call(tb.rows,function(r){r.style.display=!q||r.dataset.s.indexOf(q)>=0?'':'none'})};
+// 測試
+var sb=document.querySelector('#testt tbody');D.tests.forEach(function(t,i){var r=el('tr',null,'<td class="no" data-k="'+i+'">S'+(i+1)+'</td><td><code>'+esc(t.file)+'</code></td><td>'+t.count+'</td><td>'+esc(t.doc)+'</td>');r.dataset.s=(t.file+' '+t.doc).toLowerCase();sb.appendChild(r)});
+document.getElementById('testq').oninput=function(){var q=this.value.toLowerCase();[].forEach.call(sb.rows,function(r){r.style.display=!q||r.dataset.s.indexOf(q)>=0?'':'none'})};
+// 決策、待辦
+var db=document.querySelector('#dect tbody');D.decisions.forEach(function(d,i){db.appendChild(el('tr',null,'<td class="no" data-k="'+i+'">D'+(i+1)+'</td><td><code>'+esc(d.id)+'</code></td><td>'+esc(d.choice)+'</td><td>'+esc(d.status)+'</td><td>'+esc(d.note)+'</td>'))});
+var bb=document.querySelector('#blt tbody');D.backlog.forEach(function(d,i){bb.appendChild(el('tr',null,'<td class="no" data-k="'+i+'">K'+(i+1)+'</td><td><code>'+esc(d.id)+'</code></td><td>'+esc(d.desc)+'</td><td>'+esc(d.risk)+'</td><td>'+esc(d.status)+'</td>'))});
+// 手寫表：補項次
+[].forEach.call(document.querySelectorAll('section[data-tab^="4"] table, section[data-tab^="5"] table'),function(t){var p=t.dataset.prefix;[].forEach.call(t.tBodies[0].rows,function(r,i){var td=el('td',{'class':'no','data-k':i},p+(i+1));r.insertBefore(td,r.firstChild)})});
+// 排序
+function wire(tbl){var body=tbl.tBodies[0];if(body.rows.length&&!body.rows[0].cells[0].classList.contains('no')){[].forEach.call(body.rows,function(r,i){r.insertBefore(el('td',{'class':'no','data-k':i},(tbl.dataset.prefix||'')+(i+1)),r.firstChild)})}
+  [].forEach.call(tbl.tHead.rows[0].cells,function(th,c){th.onclick=function(){var asc=!th.classList.contains('asc');[].forEach.call(th.parentNode.cells,function(x){x.classList.remove('asc','desc')});th.classList.add(asc?'asc':'desc');
+    var rows=[].slice.call(body.rows);rows.sort(function(a,b){var x=a.cells[c],y=b.cells[c];var u=c===0?+x.dataset.k:x.textContent.trim(),v=c===0?+y.dataset.k:y.textContent.trim();var nu=parseFloat(u),nv=parseFloat(v);var r=(c!==0&&!isNaN(nu)&&!isNaN(nv)&&/^[\d.]+$/.test(u)&&/^[\d.]+$/.test(v))?nu-nv:(c===0?u-v:String(u).localeCompare(String(v),'zh-Hant'));return asc?r:-r});rows.forEach(function(r){body.appendChild(r)})}})}
+[].forEach.call(document.querySelectorAll('main > section table.sortable'),function(t){if(t.closest('#tdetail'))return;wire(t)});
+var t0=0;try{t0=+localStorage.getItem('clfee-dev-tab')||0}catch(e){}show(t0<secs.length?t0:0);
+})();
+</script>
+</body>
+</html>
