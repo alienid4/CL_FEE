@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>費用系統接手導覽</title>
+<style>
+:root{--bg:#f6f7f5;--card:#fff;--ink:#1d2421;--mute:#5d6762;--line:#dfe3e0;--brand:#0c6b37;--brand2:#e3f1e8;--warn:#9a5b00;--warnbg:#fff4e0;--done:#0c6b37;--todo:#8a8f8c}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#141816;--card:#1c211e;--ink:#e6ebe8;--mute:#a3ada8;--line:#313a35;--brand:#5fc28b;--brand2:#1f3528;--warn:#f0b35a;--warnbg:#3a2c14;--done:#5fc28b;--todo:#7b847f}}
+:root[data-theme="dark"]{--bg:#141816;--card:#1c211e;--ink:#e6ebe8;--mute:#a3ada8;--line:#313a35;--brand:#5fc28b;--brand2:#1f3528;--warn:#f0b35a;--warnbg:#3a2c14;--done:#5fc28b;--todo:#7b847f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "Microsoft JhengHei","PingFang TC",system-ui,sans-serif}
+header{background:#0c6b37;color:#fff;padding:14px 16px}
+header h1{margin:0;font-size:20px}
+header p{margin:2px 0 0;font-size:13px;opacity:.9}
+nav{display:flex;gap:4px;flex-wrap:wrap;padding:8px 16px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+nav button{border:1px solid var(--line);background:var(--card);color:var(--ink);padding:6px 10px;border-radius:6px;cursor:pointer;font:inherit;font-size:14px}
+nav button.on{background:var(--brand);color:#fff;border-color:var(--brand)}
+main{max-width:1100px;margin:0 auto;padding:16px}
+section{display:none}section.on{display:block}
+h2{font-size:18px;margin:4px 0 12px;color:var(--brand)}
+h3{font-size:15px;margin:18px 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;cursor:pointer}
+.kpi b{display:block;font-size:26px;color:var(--brand)}
+.kpi small{color:var(--mute)}
+.kpi:hover{border-color:var(--brand)}
+.drill{display:none;margin-top:8px;font-size:13px;color:var(--mute)}
+.kpi.open .drill{display:block}
+.note{background:var(--warnbg);color:var(--warn);border-radius:6px;padding:8px 12px;font-size:14px;margin:8px 0}
+table{width:100%;border-collapse:collapse;background:var(--card);font-size:14px}
+th,td{border-bottom:1px solid var(--line);padding:7px 8px;text-align:left;vertical-align:top}
+th{background:var(--brand2);cursor:pointer;user-select:none;white-space:nowrap}
+th::after{content:" ⇅";color:var(--mute);font-size:11px}
+th.asc::after{content:" ▲"}th.desc::after{content:" ▼"}
+td.no{color:var(--mute);white-space:nowrap}
+.wrap{overflow-x:auto}
+code{background:var(--brand2);padding:1px 5px;border-radius:4px;font-size:13px}
+svg text{font-family:inherit}
+.tag{display:inline-block;font-size:12px;padding:0 6px;border-radius:10px;border:1px solid var(--line);color:var(--mute)}
+.tag.ok{color:var(--done);border-color:var(--done)}.tag.old{color:var(--warn);border-color:var(--warn)}
+ol li,ul li{margin:3px 0}
+.tl{overflow-x:auto}
+@media (max-width:600px){main{padding:12px}header h1{font-size:18px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>費用系統（CL_FEE）接手導覽</h1>
+  <p>給接手的同仁：先看「1 一張圖看懂」，再依需要看其他分頁。內容對應版本 v0.99.2，更新 2026-12-04。</p>
+</header>
+<nav id="tabs"></nav>
+<main>
+
+<!-- 1 -->
+<section data-tab="1 一張圖看懂">
+  <h2>1 一張圖看懂</h2>
+  <div class="grid" id="kpis">
+    <div class="kpi"><b>Python</b><small>FastAPI 後端 ＋ 原生 HTML/JS 前端</small><div class="drill">沒有 React／Vue。前端是 <code>app/web/</code> 底下的 index.html、app.js（V1）、v2.js（V2），瀏覽器直接載入，不用 build。</div></div>
+    <div class="kpi"><b>SQLite</b><small>一個資料庫檔，47 張表</small><div class="drill">資料庫在 <code>/opt/clfee/data/</code>。每天自動備份到 <code>/opt/clfee/backups/</code>。表的分組見分頁「4 資料表」。</div></div>
+    <div class="kpi"><b>約 2.8 萬行</b><small>程式（後端＋前端）</small><div class="drill">最大的三個：store.py（資料存取，約 7,200 行）、app.js（V1 畫面，約 7,500 行）、main.py（API 路由，約 3,200 行）。見分頁「3 程式地圖」。</div></div>
+    <div class="kpi"><b>約 250 支</b><small>API（/api/…、/api/v2/…）</small><div class="drill">main.py 約 207 支（V1），v2_api.py 約 41 支（V2 核銷試用版）。全部都要登入，承辦只看得到自己的案件。</div></div>
+    <div class="kpi"><b>95 個</b><small>自動測試檔（約 800 項）</small><div class="drill">執行 <code>pytest</code>。commit 前會自動跑全套（.project/pre-commit），沒過就擋下。</div></div>
+    <div class="kpi"><b>v0.99.2</b><small>公司測試主機 .14 現行版本</small><div class="drill">2026-12-02 用 up-patch 裝好，網址 http://&lt;.14&gt;:8030。GitHub 主線、Release 安裝包、.14 三邊是同一份程式。</div></div>
+  </div>
+
+  <h3>架構圖</h3>
+  <div class="card wrap">
+  <svg viewBox="0 0 900 330" width="100%" style="min-width:640px" role="img" aria-label="架構圖">
+    <defs><marker id="ar" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" fill="var(--mute)"/></marker></defs>
+    <rect x="10" y="120" width="150" height="80" rx="8" fill="var(--brand2)" stroke="var(--brand)"/>
+    <text x="85" y="152" text-anchor="middle" font-size="15" fill="var(--ink)" font-weight="bold">使用者瀏覽器</text>
+    <text x="85" y="174" text-anchor="middle" font-size="12" fill="var(--mute)">承辦／助理／主管</text>
+    <line x1="160" y1="160" x2="240" y2="160" stroke="var(--mute)" stroke-width="2" marker-end="url(#ar)"/>
+    <text x="200" y="150" text-anchor="middle" font-size="12" fill="var(--mute)">HTTP :8030</text>
+    <rect x="240" y="20" width="420" height="290" rx="10" fill="none" stroke="var(--line)" stroke-dasharray="6 4"/>
+    <text x="254" y="42" font-size="13" fill="var(--mute)">公司測試主機 .14（RHEL，同台還有 WEBIT3、ProjectApp）</text>
+    <rect x="260" y="60" width="380" height="150" rx="8" fill="var(--card)" stroke="var(--brand)"/>
+    <text x="450" y="84" text-anchor="middle" font-size="15" font-weight="bold" fill="var(--ink)">clfee 服務（systemd，帳號 clfee）</text>
+    <rect x="275" y="96" width="170" height="50" rx="6" fill="var(--brand2)"/><text x="360" y="118" text-anchor="middle" font-size="13" fill="var(--ink)">網頁 app/web/</text><text x="360" y="136" text-anchor="middle" font-size="11" fill="var(--mute)">index.html／app.js／v2.js</text>
+    <rect x="455" y="96" width="170" height="50" rx="6" fill="var(--brand2)"/><text x="540" y="118" text-anchor="middle" font-size="13" fill="var(--ink)">API main.py＋v2_api.py</text><text x="540" y="136" text-anchor="middle" font-size="11" fill="var(--mute)">FastAPI／uvicorn</text>
+    <rect x="275" y="152" width="350" height="46" rx="6" fill="var(--brand2)"/><text x="450" y="172" text-anchor="middle" font-size="13" fill="var(--ink)">業務邏輯 store.py＋v2_*.py＋匯入／備份／通知</text><text x="450" y="189" text-anchor="middle" font-size="11" fill="var(--mute)">金額一律整數元；分攤用精確分數計算</text>
+    <line x1="450" y1="210" x2="450" y2="240" stroke="var(--mute)" stroke-width="2" marker-end="url(#ar)"/>
+    <rect x="300" y="240" width="300" height="56" rx="8" fill="var(--card)" stroke="var(--brand)"/>
+    <text x="450" y="263" text-anchor="middle" font-size="14" font-weight="bold" fill="var(--ink)">SQLite 資料庫</text><text x="450" y="283" text-anchor="middle" font-size="11" fill="var(--mute)">/opt/clfee/data ・ 每天備份 /opt/clfee/backups</text>
+    <rect x="700" y="60" width="190" height="70" rx="8" fill="var(--card)" stroke="var(--line)"/>
+    <text x="795" y="88" text-anchor="middle" font-size="13" fill="var(--ink)">Excel 檔（助理原表）</text><text x="795" y="108" text-anchor="middle" font-size="11" fill="var(--mute)">匯入／匯出原格式</text>
+    <line x1="700" y1="95" x2="642" y2="120" stroke="var(--mute)" stroke-width="2" marker-end="url(#ar)"/>
+    <rect x="700" y="150" width="190" height="70" rx="8" fill="var(--card)" stroke="var(--line)"/>
+    <text x="795" y="178" text-anchor="middle" font-size="13" fill="var(--ink)">Project APP</text><text x="795" y="198" text-anchor="middle" font-size="11" fill="var(--mute)">專案清單匯入（只讀進度）</text>
+    <line x1="700" y1="185" x2="642" y2="175" stroke="var(--mute)" stroke-width="2" marker-end="url(#ar)"/>
+    <rect x="700" y="240" width="190" height="70" rx="8" fill="var(--card)" stroke="var(--line)"/>
+    <text x="795" y="268" text-anchor="middle" font-size="13" fill="var(--ink)">GitHub Release</text><text x="795" y="288" text-anchor="middle" font-size="11" fill="var(--mute)">安裝包 → up-patch 升級</text>
+    <line x1="700" y1="275" x2="602" y2="268" stroke="var(--mute)" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#ar)"/>
+  </svg>
+  </div>
+  <div class="card">
+    <b>一句話：</b>資訊部門的費用管控系統。把「預算 → 合約 → 每期請款 → 分攤到各部門 → 核銷申請單 → 交會計」這條線從助理的 Excel 搬進系統，主管看得到每案卡在哪。
+    <ul>
+      <li><b>V1</b>（7 月起）：案件、預算、專案、合約、費用、付款，以及主管總覽。</li>
+      <li><b>V2 試用版</b>（11 月底起）：分攤批次、核銷申請單、交件包、原格式 Excel 匯出。新增的表都以 V2 命名，不改 V1 的表。</li>
+    </ul>
+  </div>
+</section>
+
+<!-- 2 -->
+<section data-tab="2 業務流程">
+  <h2>2 業務流程與畫面</h2>
+  <div class="card wrap">
+  <svg viewBox="0 0 900 120" width="100%" style="min-width:640px" role="img" aria-label="業務流程">
+    <defs><marker id="ar2" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" fill="var(--mute)"/></marker></defs>
+    <g font-size="14" text-anchor="middle">
+      <rect x="5" y="30" width="120" height="56" rx="8" fill="var(--brand2)" stroke="var(--brand)"/><text x="65" y="55" fill="var(--ink)">① 預算</text><text x="65" y="74" font-size="11" fill="var(--mute)">年度編列</text>
+      <rect x="155" y="30" width="120" height="56" rx="8" fill="var(--brand2)" stroke="var(--brand)"/><text x="215" y="55" fill="var(--ink)">② 案件／專案</text><text x="215" y="74" font-size="11" fill="var(--mute)">採購案</text>
+      <rect x="305" y="30" width="120" height="56" rx="8" fill="var(--brand2)" stroke="var(--brand)"/><text x="365" y="55" fill="var(--ink)">③ 合約</text><text x="365" y="74" font-size="11" fill="var(--mute)">分期金額</text>
+      <rect x="455" y="30" width="120" height="56" rx="8" fill="var(--brand2)" stroke="var(--brand)"/><text x="515" y="55" fill="var(--ink)">④ 請款／付款</text><text x="515" y="74" font-size="11" fill="var(--mute)">每期發票</text>
+      <rect x="605" y="30" width="120" height="56" rx="8" fill="var(--card)" stroke="var(--brand)"/><text x="665" y="55" fill="var(--ink)">⑤ 分攤批次</text><text x="665" y="74" font-size="11" fill="var(--mute)">V2：分到各部門</text>
+      <rect x="755" y="30" width="140" height="56" rx="8" fill="var(--card)" stroke="var(--brand)"/><text x="825" y="55" fill="var(--ink)">⑥ 核銷→交會計</text><text x="825" y="74" font-size="11" fill="var(--mute)">V2：申請單＋交件包</text>
+    </g>
+    <g stroke="var(--mute)" stroke-width="2" marker-end="url(#ar2)"><line x1="125" y1="58" x2="153" y2="58"/><line x1="275" y1="58" x2="303" y2="58"/><line x1="425" y1="58" x2="453" y2="58"/><line x1="575" y1="58" x2="603" y2="58"/><line x1="725" y1="58" x2="753" y2="58"/></g>
+  </svg>
+  </div>
+  <h3>畫面清單（左側選單）</h3>
+  <div class="wrap"><table class="sortable" data-prefix="P">
+    <thead><tr><th>項次</th><th>畫面</th><th>網址片段</th><th>做什麼</th><th>誰看得到</th><th>版</th></tr></thead>
+    <tbody>
+      <tr><td>我的待辦（核銷）</td><td>#v2-workbench</td><td>每個案件卡在哪一步、輪到誰</td><td>承辦、助理、組長、部長</td><td>V2</td></tr>
+      <tr><td>案件管理</td><td>#cases-module</td><td>案件清單、案件進度燈號、新增案件（案號：年度＋四位流水號）</td><td>全部</td><td>V1</td></tr>
+      <tr><td>預算</td><td>#budget</td><td>年度預算列、分攤到單位、預算 vs 實付</td><td>全部</td><td>V1</td></tr>
+      <tr><td>專案</td><td>#projects</td><td>專案清單；進度以 Project APP 為準，這裡只綁定</td><td>全部</td><td>V1</td></tr>
+      <tr><td>合約</td><td>#contracts-module</td><td>合約、分期、調整紀錄、逾期提醒</td><td>全部</td><td>V1</td></tr>
+      <tr><td>費用</td><td>#purchases</td><td>費用主檔與排程</td><td>全部</td><td>V1</td></tr>
+      <tr><td>費用核銷（試用）</td><td>#v2-fee</td><td>分攤批次、核銷申請單、交件包、匯出原格式 Excel</td><td>承辦以上</td><td>V2</td></tr>
+      <tr><td>付款</td><td>#payments-module</td><td>付款／請款進度</td><td>全部</td><td>V1</td></tr>
+      <tr><td>主管總覽</td><td>#cio-overview</td><td>主管一頁看全部（唯讀）</td><td>CIO、部長</td><td>V1</td></tr>
+      <tr><td>資料管理</td><td>#data-admin</td><td>匯入／匯出、單位主檔、名稱對照、檢核、系統設定、帳號管理、備份</td><td>admin、助理</td><td>V1</td></tr>
+    </tbody>
+  </table></div>
+  <h3>角色</h3>
+  <div class="wrap"><table class="sortable" data-prefix="R">
+    <thead><tr><th>項次</th><th>代碼</th><th>名稱</th><th>能做什麼</th></tr></thead>
+    <tbody>
+      <tr><td>handler</td><td>承辦</td><td>只看自己的案件；建申請單、改草稿與退回單、送出</td></tr>
+      <tr><td>manager_assistant</td><td>主管助理</td><td>看全部；審核、退回、交會計、管分攤批次、匯入</td></tr>
+      <tr><td>group_leader</td><td>組長</td><td>審核；可作廢已交會計的單</td></tr>
+      <tr><td>department_head</td><td>部長</td><td>審核；可作廢已交會計的單</td></tr>
+      <tr><td>cio</td><td>CIO</td><td>唯讀總覽，所有寫入都擋</td></tr>
+      <tr><td>admin</td><td>系統管理員</td><td>系統設定、帳號管理、匯入；不參與審核</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- 3 -->
+<section data-tab="3 程式地圖">
+  <h2>3 程式地圖：要改什麼，去哪裡</h2>
+  <div class="note">先看 <code>CHANGELOG.md</code> 最上面幾版，了解最近改了什麼；每個 .py 檔開頭都有中文說明。</div>
+  <div class="wrap"><table class="sortable" data-prefix="C">
+    <thead><tr><th>項次</th><th>檔案</th><th>行數</th><th>負責什麼</th><th>要改這類東西就來這</th></tr></thead>
+    <tbody>
+      <tr><td>app/main.py</td><td>3239</td><td>FastAPI 進入點、V1 API 路由、登入與權限關卡</td><td>新增／修改 V1 API、權限</td></tr>
+      <tr><td>app/store.py</td><td>7239</td><td>V1 資料表建立、所有 V1 查詢與寫入、稽核紀錄</td><td>V1 資料邏輯、報表數字</td></tr>
+      <tr><td>app/settings.py</td><td>—</td><td>讀環境設定（資料庫位置、port 等開機必需值）</td><td>新增開機參數</td></tr>
+      <tr><td>app/legacy_import.py</td><td>1218</td><td>匯入助理大表：Project APP 專案清單、115 預算範本、費用項目／合約整合表</td><td>預算／合約類 Excel 匯入</td></tr>
+      <tr><td>app/import_mapping.py</td><td>750</td><td>舊版匯入的欄位對應與預覽</td><td>舊匯入流程</td></tr>
+      <tr><td>app/auto_backup.py</td><td>200</td><td>每天自動備份、保留天數</td><td>備份規則</td></tr>
+      <tr><td>app/notify.py</td><td>125</td><td>逾期／快到期催辦摘要（寄信需設 SMTP）</td><td>通知內容</td></tr>
+      <tr><td>app/seed_data.py</td><td>355</td><td>示範資料（DEMO- 開頭），一鍵載入／清空</td><td>示範情境</td></tr>
+      <tr><td>app/v2_schema.py</td><td>273</td><td>V2 新資料表（只新增，不改 V1）</td><td>V2 資料表</td></tr>
+      <tr><td>app/v2_api.py</td><td>483</td><td>V2 API（/api/v2/*）與角色檢查</td><td>V2 API</td></tr>
+      <tr><td>app/v2_allocation.py</td><td>275</td><td>分攤計算引擎（純計算，取整同 Excel ROUND）</td><td>分攤公式、尾差</td></tr>
+      <tr><td>app/v2_batches.py</td><td>518</td><td>分攤批次：草稿、鎖定、候選版本</td><td>分攤批次流程</td></tr>
+      <tr><td>app/v2_reimbursement.py</td><td>697</td><td>核銷申請單計算與三道額度檢查</td><td>申請單規則</td></tr>
+      <tr><td>app/v2_delivery.py</td><td>272</td><td>交件包（要附哪些文件、核對狀態）</td><td>交件清單</td></tr>
+      <tr><td>app/v2_import.py</td><td>663</td><td>匯入附件三（核銷申請書）＋附件四（分攤表）</td><td>核銷類 Excel 匯入</td></tr>
+      <tr><td>app/v2_export.py</td><td>267</td><td>匯出原格式 Excel（申請單、分攤表）</td><td>匯出版面</td></tr>
+      <tr><td>app/v2_views.py</td><td>373</td><td>V2 畫面用的唯讀查詢（案件總覽、待辦）</td><td>V2 數字口徑</td></tr>
+      <tr><td>app/v2_seed.py</td><td>348</td><td>V2 示範資料</td><td>V2 示範情境</td></tr>
+      <tr><td>app/web/index.html</td><td>1316</td><td>單頁網頁骨架、左側選單</td><td>新增選單、版面</td></tr>
+      <tr><td>app/web/app.js</td><td>7542</td><td>V1 畫面邏輯（表格、下鑽、表單）</td><td>V1 畫面</td></tr>
+      <tr><td>app/web/v2.js</td><td>1041</td><td>V2 畫面邏輯</td><td>V2 畫面</td></tr>
+      <tr><td>app/web/legacy_import.js</td><td>462</td><td>大表匯入的預覽畫面</td><td>匯入預覽畫面</td></tr>
+      <tr><td>deploy/uppatch/</td><td>—</td><td>patch.sh（主機上執行）、make_patch.py（開發機打包）</td><td>升級流程</td></tr>
+      <tr><td>deploy/linux/</td><td>—</td><td>install.sh、update.sh、restore.sh、common.sh、離線套件 wheels/</td><td>安裝、還原</td></tr>
+      <tr><td>tests/</td><td>—</td><td>pytest 自動測試（95 檔）</td><td>改程式一定要補測試</td></tr>
+      <tr><td>.project/</td><td>—</td><td>backlog.json（待辦）、decisions.json（決策紀錄）、pre-commit 檢查</td><td>查為什麼這樣設計</td></tr>
+    </tbody>
+  </table></div>
+  <h3>開發守則（照做就不會踩雷）</h3>
+  <ol>
+    <li>每次 commit 都要升版號：<code>app/main.py</code> 的 BACKEND_BUILD、<code>app/web/app.js</code> 的 BUILD_TAG、<code>CHANGELOG.md</code>、<code>index.html</code> 的 <code>?v=</code>。</li>
+    <li>repo 是公開的：不能放公司 IP、帳號密碼、真實資料或公司原始 Excel。</li>
+    <li>金額一律整數元，不用浮點數；分攤用 Decimal／分數計算。</li>
+    <li>V2 只新增表，不改 V1 的表。</li>
+    <li>本機啟動：<code>pip install -r requirements.txt</code> 後執行 <code>python -m uvicorn app.main:app --port 8000</code>，細節見 <code>docs/README_RUN.md</code>。</li>
+  </ol>
+</section>
+
+<!-- 4 -->
+<section data-tab="4 資料表">
+  <h2>4 資料表（47 張，依用途分組）</h2>
+  <div class="wrap"><table class="sortable" data-prefix="T">
+    <thead><tr><th>項次</th><th>分組</th><th>資料表</th><th>說明</th><th>版</th></tr></thead>
+    <tbody>
+      <tr><td>預算</td><td>budgets, budget_periods, budget_allocations, budget_year_notes, category_shares</td><td>年度預算列、期間、分到單位的金額、年度備註</td><td>V1</td></tr>
+      <tr><td>案件／專案</td><td>cases, projects, project_items, project_subitems, project_item_extensions, pm_projects, pm_links</td><td>採購案件；專案與 Project APP 的對照</td><td>V1</td></tr>
+      <tr><td>合約與費用</td><td>contracts, contract_adjustments, expense_masters, expense_sections, expense_schedules, expense_actuals, expense_settlements, purchases</td><td>合約、分期、調整；費用主檔、排程、實際發生、請款</td><td>V1</td></tr>
+      <tr><td>付款</td><td>payments, payment_schedules</td><td>付款紀錄與排程</td><td>V1</td></tr>
+      <tr><td>單位與名稱</td><td>unit_master, unit_aliases, unit_decisions, unit_headcounts, name_master, name_aliases, name_decisions, personnel_master</td><td>部門主檔、別名對照（匯入撞名用）、人數、人員</td><td>V1</td></tr>
+      <tr><td>匯入</td><td>import_batches, import_rows, legacy_import_batches, source_refs, documents</td><td>每次匯入的批次與逐列紀錄、來源追溯</td><td>V1</td></tr>
+      <tr><td>簽核與稽核</td><td>signoffs, audit_logs</td><td>簽核紀錄；所有寫入都留稽核</td><td>V1</td></tr>
+      <tr><td>系統</td><td>users, settings</td><td>帳號、系統設定（設定頁調整）</td><td>V1</td></tr>
+      <tr><td>分攤</td><td>allocation_batches, allocation_batch_items, allocation_lines</td><td>分攤批次（草稿／鎖定／候選）、涵蓋的請款、各部門金額</td><td>V2</td></tr>
+      <tr><td>核銷</td><td>reimbursement_forms, reimbursement_lines, reimbursement_line_allocations, reimbursement_payees</td><td>核銷申請單、明細、明細對應的分攤、受款人</td><td>V2</td></tr>
+      <tr><td>交件</td><td>delivery_items</td><td>交件包的每個必附項與核對狀態</td><td>V2</td></tr>
+    </tbody>
+  </table></div>
+  <div class="note">表名清單是從程式裡的 CREATE TABLE 整理出來的；欄位細節直接看 store.py（V1）與 v2_schema.py（V2）。</div>
+</section>
+
+<!-- 5 -->
+<section data-tab="5 安裝與升級">
+  <h2>5 安裝與升級（.14）</h2>
+  <div class="card">
+    <b>做法跟 WEBIT3、ProjectApp 一樣：</b>
+    <ol>
+      <li>在跳板機用瀏覽器下載 GitHub Release 的 <code>patch_clfee_&lt;版本&gt;_&lt;時間&gt;.tar.gz</code>（和同名 .sha256）。</li>
+      <li>WinSCP 傳到 .14 的 <code>/tmp</code>（/tmp 不要有別的 patch_*.tar.gz）。</li>
+      <li>root 執行 <code>sh /tmp/up-patch.ksh</code>。第一次安裝和之後升級是同一個步驟，patch.sh 自己判斷。</li>
+      <li>看最後一行：<code>OK CL_FEE 舊→新</code> 就好了；<code>FAIL …</code> 表示已自動退回，原因與 log 位置寫在同一行。</li>
+    </ol>
+  </div>
+  <div class="wrap"><table class="sortable" data-prefix="D">
+    <thead><tr><th>項次</th><th>東西</th><th>位置</th><th>說明</th></tr></thead>
+    <tbody>
+      <tr><td>程式</td><td>/opt/clfee/app</td><td>上一版留在 app.prev</td></tr>
+      <tr><td>資料庫</td><td>/opt/clfee/data</td><td>SQLite</td></tr>
+      <tr><td>備份</td><td>/opt/clfee/backups</td><td>每天自動；升級前也會備一份。請納入公司備份</td></tr>
+      <tr><td>設定檔</td><td>/opt/clfee/clfee.env</td><td>只有 root 能讀；開機必需值（port、路徑）</td></tr>
+      <tr><td>升級 log</td><td>/var/log/clfee/patch_*.log</td><td>保留 30 份</td></tr>
+      <tr><td>部署紀錄</td><td>/opt/clfee/logs/deploy.log</td><td>時間、執行人、版本</td></tr>
+      <tr><td>服務</td><td>systemctl status clfee</td><td>journalctl -u clfee 看紀錄</td></tr>
+      <tr><td>健康檢查</td><td>curl -s localhost:8030/health</td><td>回目前版本</td></tr>
+      <tr><td>舊安裝包</td><td>/root/clfee-bundle</td><td>保留最近 3 包；緊急退版用</td></tr>
+      <tr><td>還原資料庫</td><td>deploy/linux/restore.sh</td><td>會先把現況另存 pre-restore</td></tr>
+    </tbody>
+  </table></div>
+  <h3>開發機打包新版</h3>
+  <ol>
+    <li>改完、測試通過、commit（記得升版號）。</li>
+    <li><code>python deploy/uppatch/make_patch.py --ref main</code> → 產生在 <code>dist/</code>。</li>
+    <li>上傳到 GitHub Release（tag 用版號，例如 v0.99.3）。</li>
+  </ol>
+  <p>完整說明：<code>deploy/linux/README.md</code>。</p>
+</section>
+
+<!-- 6 -->
+<section data-tab="6 專案時程表">
+  <h2>6 專案時程表</h2>
+  <p style="color:var(--mute);font-size:13px">全案燈號：<b style="color:var(--warn)">黃</b>（已上公司測試主機；正式上線時間待定）｜更新 2026-12-04｜■ 已交付 □ 未交付</p>
+  <div class="card tl">
+  <svg viewBox="0 0 980 300" width="100%" style="min-width:820px" role="img" aria-label="專案時程表">
+    <line x1="30" y1="150" x2="950" y2="150" stroke="var(--line)" stroke-width="4"/>
+    <line x1="30" y1="150" x2="700" y2="150" stroke="var(--brand)" stroke-width="4"/>
+    <g font-size="12" text-anchor="middle">
+      <!-- 1 -->
+      <circle cx="60" cy="150" r="9" fill="var(--brand)"/><text x="60" y="178" fill="var(--ink)" font-weight="bold">07/06 開工</text>
+      <text x="60" y="122" fill="var(--done)">■ 需求盤點</text><text x="60" y="106" fill="var(--done)">■ EXCEL 欄位設計</text>
+      <text x="60" y="196" fill="var(--mute)">導入開發包</text>
+      <!-- 2 -->
+      <circle cx="200" cy="150" r="9" fill="var(--brand)"/><text x="200" y="178" fill="var(--ink)" font-weight="bold">07/21 V1 v0.32</text>
+      <text x="200" y="122" fill="var(--done)">■ 業主討論包</text><text x="200" y="106" fill="var(--done)">■ DEMO 畫面</text>
+      <text x="200" y="196" fill="var(--mute)">案件／預算／合約</text><text x="200" y="212" fill="var(--mute)">付款／主管總覽</text>
+      <!-- 3 -->
+      <circle cx="350" cy="150" r="9" fill="var(--brand)"/><text x="350" y="178" fill="var(--ink)" font-weight="bold">11/26 V2 試用 v0.85</text>
+      <text x="350" y="122" fill="var(--done)">■ V2 MVP 契約</text><text x="350" y="106" fill="var(--done)">■ 介面設計稿</text>
+      <text x="350" y="196" fill="var(--mute)">分攤批次／核銷單</text><text x="350" y="212" fill="var(--mute)">交件包／原格式匯出</text>
+      <!-- 4 -->
+      <circle cx="500" cy="150" r="9" fill="var(--brand)"/><text x="500" y="178" fill="var(--ink)" font-weight="bold">11/29 大表匯入 v0.98</text>
+      <text x="500" y="122" fill="var(--done)">■ 系統檢查報告</text>
+      <text x="500" y="196" fill="var(--mute)">附件三四、115 預算範本</text><text x="500" y="212" fill="var(--mute)">Project APP 專案清單</text>
+      <!-- 5 -->
+      <circle cx="650" cy="150" r="9" fill="var(--brand)"/><text x="650" y="178" fill="var(--ink)" font-weight="bold">12/02 裝上 .14 v0.99.2</text>
+      <text x="650" y="122" fill="var(--done)">■ 安裝包（Release）</text><text x="650" y="106" fill="var(--done)">■ 安裝說明</text>
+      <text x="650" y="196" fill="var(--mute)">up-patch 一行安裝</text>
+      <!-- now -->
+      <line x1="720" y1="60" x2="720" y2="240" stroke="var(--warn)" stroke-dasharray="4 3"/><text x="720" y="54" fill="var(--warn)" font-weight="bold">▼ 目前（12/04）</text>
+      <!-- 6 -->
+      <circle cx="790" cy="150" r="9" fill="var(--card)" stroke="var(--todo)" stroke-width="3"/><text x="790" y="178" fill="var(--ink)" font-weight="bold">12/04 討論</text>
+      <text x="790" y="122" fill="var(--todo)">□ 費用預估表匯入規格</text>
+      <text x="790" y="196" fill="var(--mute)">要匯成預算或費用</text><text x="790" y="212" fill="var(--mute)">本導覽交接</text>
+      <!-- 7 -->
+      <circle cx="920" cy="150" r="9" fill="var(--card)" stroke="var(--todo)" stroke-width="3"/><text x="920" y="178" fill="var(--ink)" font-weight="bold">待定 正式上線</text>
+      <text x="920" y="122" fill="var(--todo)">□ 上線簽呈</text><text x="920" y="106" fill="var(--todo)">□ 操作手冊</text>
+      <text x="920" y="196" fill="var(--mute)">HTTPS、備份通知</text><text x="920" y="212" fill="var(--mute)">8030 防火牆</text>
+    </g>
+  </svg>
+  </div>
+  <h3>還開著的事</h3>
+  <div class="wrap"><table class="sortable" data-prefix="O">
+    <thead><tr><th>項次</th><th>事項</th><th>狀態</th><th>卡在</th></tr></thead>
+    <tbody>
+      <tr><td>「115年度費用預估表」新格式匯入（10 頁、文字金額、分攤表缺漏）</td><td>暫停，12/04 討論</td><td>使用者決定要匯成預算還是費用</td></tr>
+      <tr><td>HTTPS（需公司內部憑證，做法比照同台系統）</td><td>未做</td><td>上線前要做</td></tr>
+      <tr><td>備份失敗寄信通知（目前記在 journald、設定頁、/health）</td><td>未做</td><td>需 SMTP 設定</td></tr>
+      <tr><td>系統檢查中尚未查證的項目（V2 核銷未進主管報表、停用資料仍被計算）</td><td>未查</td><td>見 GPT_FEE2 系統檢查_2026-11-29</td></tr>
+      <tr><td>舊進度總表改唯讀、預算版本鎖定、作廢草稿連動匯入批次</td><td>未做</td><td>—</td></tr>
+      <tr><td>同仁電腦到 .14:8030 是否被網路防火牆擋</td><td>部分確認（使用者電腦可開）</td><td>其他同仁待確認</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- 7 -->
+<section data-tab="7 文件索引">
+  <h2>7 文件索引：哪些要看、哪些已過時</h2>
+  <div class="note">docs/ 裡很多文件寫於 7～8 月 V1 初期，跟現況對不上。先看標「有效」的。</div>
+  <div class="wrap"><table class="sortable" data-prefix="F">
+    <thead><tr><th>項次</th><th>文件</th><th>狀態</th><th>說明</th></tr></thead>
+    <tbody>
+      <tr><td>docs/接手導覽.html（本頁）</td><td><span class="tag ok">有效</span></td><td>從這裡開始</td></tr>
+      <tr><td>CHANGELOG.md</td><td><span class="tag ok">有效</span></td><td>每一版改了什麼、為什麼</td></tr>
+      <tr><td>deploy/linux/README.md</td><td><span class="tag ok">有效</span></td><td>安裝、升級、還原、日常維運</td></tr>
+      <tr><td>.project/decisions.json</td><td><span class="tag ok">有效</span></td><td>設計決策與理由</td></tr>
+      <tr><td>.project/backlog.json</td><td><span class="tag ok">有效</span></td><td>待辦清單</td></tr>
+      <tr><td>AI/ 交接摘要（最新幾份）</td><td><span class="tag ok">有效</span></td><td>各階段做到哪、定了什麼</td></tr>
+      <tr><td>docs/KNOWN_LIMITS.md</td><td><span class="tag">參考</span></td><td>已知限制，部分可能已解</td></tr>
+      <tr><td>docs/README_RUN.md</td><td><span class="tag">參考</span></td><td>本機啟動方式</td></tr>
+      <tr><td>docs/EXCEL欄位盤點與系統化設計_v2.9.md</td><td><span class="tag">參考</span></td><td>原始 Excel 欄位怎麼對到系統（V1 時期）</td></tr>
+      <tr><td>docs/import_confirm_*.md、import_mapping_preview.md</td><td><span class="tag">參考</span></td><td>舊版匯入設計；新大表匯入見 legacy_import.py</td></tr>
+      <tr><td>docs/A4.DEMO畫面/、A4. 痛點與功能許願</td><td><span class="tag old">過時</span></td><td>7 月業主討論用，畫面已大改</td></tr>
+      <tr><td>docs/WBS_專案進度_v2.*.md、AI開發進度.md、AI工作看板.md</td><td><span class="tag old">過時</span></td><td>專案進度已改以 Project APP 為準</td></tr>
+      <tr><td>docs/MVP_DONE.md、NEXT_BACKLOG.md、TEST_REPORT.md</td><td><span class="tag old">過時</span></td><td>7 月 MVP 階段紀錄</td></tr>
+      <tr><td>docs/一次性開發提示詞_4.0、README_ENTERPRISE_ADDONS.md</td><td><span class="tag old">過時</span></td><td>開發方法範本，不是系統說明</td></tr>
+      <tr><td>archive/、notebook-package/</td><td><span class="tag old">過時</span></td><td>舊程式與舊傳送方式，不要用</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+</main>
+<script>
+(function(){
+  var secs=[].slice.call(document.querySelectorAll('section')), nav=document.getElementById('tabs');
+  function show(i){secs.forEach(function(s,j){s.classList.toggle('on',i===j)});[].forEach.call(nav.children,function(b,j){b.classList.toggle('on',i===j)});try{localStorage.setItem('clfee-guide-tab',i)}catch(e){}}
+  secs.forEach(function(s,i){var b=document.createElement('button');b.textContent=s.dataset.tab;b.onclick=function(){show(i)};nav.appendChild(b)});
+  var t=0;try{t=+localStorage.getItem('clfee-guide-tab')||0}catch(e){}show(t<secs.length?t:0);
+  [].forEach.call(document.querySelectorAll('.kpi'),function(k){k.onclick=function(){k.classList.toggle('open')}});
+  // 項次編號（固定，依預設順序）＋可排序
+  [].forEach.call(document.querySelectorAll('table.sortable'),function(tb){
+    var p=tb.dataset.prefix||'', body=tb.tBodies[0];
+    [].forEach.call(body.rows,function(r,i){var td=document.createElement('td');td.className='no';td.textContent=p+(i+1);td.dataset.k=i;r.insertBefore(td,r.firstChild)});
+    [].forEach.call(tb.tHead.rows[0].cells,function(th,c){th.onclick=function(){
+      var asc=!th.classList.contains('asc');[].forEach.call(th.parentNode.cells,function(x){x.classList.remove('asc','desc')});th.classList.add(asc?'asc':'desc');
+      var rows=[].slice.call(body.rows);rows.sort(function(a,b){
+        var x=a.cells[c],y=b.cells[c];var u=c===0?+x.dataset.k:x.textContent.trim(),v=c===0?+y.dataset.k:y.textContent.trim();
+        var nu=parseFloat(String(u).replace(/,/g,'')),nv=parseFloat(String(v).replace(/,/g,''));
+        var r=(!isNaN(nu)&&!isNaN(nv))?nu-nv:String(u).localeCompare(String(v),'zh-Hant');return asc?r:-r});
+      rows.forEach(function(r){body.appendChild(r)})}})
+  });
+})();
+</script>
+</body>
+</html>
